@@ -1,9 +1,16 @@
 name: Fluffy Dual Pane APK
 on:
   workflow_dispatch:
+    inputs:
+      recover_run_id:
+        description: 'Optional exact previous run ID: sign a previously saved unsigned APK without rebuilding'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: fluffy-release-${{ github.ref }}
@@ -11,6 +18,7 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.recover_run_id == ''
     runs-on: ubuntu-latest
     steps:
       - name: Require stable signing configuration before spending build time
@@ -31,13 +39,13 @@ jobs:
         with:
           cache-read-only: false
           cache-cleanup: on-success
-      - name: Test and compile a single optimized ARM64 APK
-        run: ./gradlew --build-cache test :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
+      - name: Compile a single optimized ARM64 APK
+        run: ./gradlew --build-cache :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
       - name: Collect one unsigned APK
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t apks < <(find app/build/outputs/apk/release -type f -name '*.apk')
+          mapfile -t apks < <(find app/build/outputs/apk/release -type f -name 'fluffy-release-*-arm64-v8a.apk')
           test "${#apks[@]}" -eq 1
           mkdir -p unsigned
           cp "${apks[0]}" unsigned/Fluffy-Dual-Pane-unsigned.apk
@@ -48,17 +56,71 @@ jobs:
           name: unsigned-arm64
           path: unsigned/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+      - name: Run upstream tests after saving the recoverable APK
+        run: ./gradlew --build-cache test -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
 
   sign:
     needs: build
+    if: ${{ always() && !cancelled() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.recover_run_id != '')) }}
     runs-on: ubuntu-latest
     steps:
       # No source checkout and no Gradle in the job that uses the private key.
+      - name: Verify recovery source when explicitly requested
+        if: inputs.recover_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.recover_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]{1,20}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq '.head_repository.full_name + ":" + .path + ":" + .event + ":" + .status' |
+            grep -Fx "$GITHUB_REPOSITORY:.github/workflows/android.yml:workflow_dispatch:completed"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs" --jq '.jobs[] | select(.name=="build" and any(.steps[]; .name=="Collect one unsigned APK" and .conclusion=="success") and any(.steps[]; .name=="Run actions/upload-artifact@v7" and .conclusion=="success")) | .id' | grep -E '^[0-9]+
+      - name: Verify package and sign with the persistent fork key
+        shell: bash
+        env:
+          SIGNING: ${{ secrets.FLUFFY_SIGNING }}
+          EXPECTED_CERT: ${{ vars.FLUFFY_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          (cd unsigned && sha256sum -c SHA256SUMS.txt)
+          export KEY_PASSWORD="${SIGNING%%:*}"
+          key_b64="${SIGNING#*:}"
+          test -n "$KEY_PASSWORD" && test -n "$key_b64" && test "$SIGNING" != "$key_b64"
+          echo "::add-mask::$KEY_PASSWORD"
+          echo "::add-mask::$key_b64"
+          printf '%s' "$key_b64" | base64 --decode > "$keydir/signing.p12"
+          unset SIGNING key_b64
+          bt=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)")
+          test -x "$bt/apksigner" && test -x "$bt/aapt"
+          apk=unsigned/Fluffy-Dual-Pane-unsigned.apk
+          "$bt/aapt" dump badging "$apk" > "$keydir/badging.txt"
+          grep -F "package: name='com.worphworph.fluffy.dualpane'" "$keydir/badging.txt"
+          if grep -q '^application-debuggable' "$keydir/badging.txt"; then exit 1; fi
+          mkdir -p dist
+          "$bt/apksigner" sign --ks "$keydir/signing.p12" --ks-type PKCS12 --ks-key-alias fluffy-dual-pane --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out dist/Fluffy-Dual-Pane.apk "$apk"
+          unset KEY_PASSWORD
+          "$bt/apksigner" verify --verbose --print-certs dist/Fluffy-Dual-Pane.apk | tee "$keydir/cert.txt"
+          cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$keydir/cert.txt")
+          test "${cert,,}" = "${EXPECTED_CERT,,}" || { echo "::error::Signing certificate does not match the pinned fingerprint"; exit 1; }
+          (cd dist && sha256sum Fluffy-Dual-Pane.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fluffy-Dual-Pane-APK
+          path: dist/
+          if-no-files-found: error
+
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-arm64
           path: unsigned
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.recover_run_id || github.run_id }}
       - name: Verify package and sign with the persistent fork key
         shell: bash
         env:
