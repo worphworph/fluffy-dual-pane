@@ -1,58 +1,102 @@
-name: Android App Releases
+name: Fluffy Dual Pane APK
 on:
   workflow_dispatch:
-    inputs:
-      upload_to_play:
-        description: 'Upload AAB to Google Play'
-        required: true
-        default: true
-        type: boolean
-      publish_github_release:
-        description: 'Publish GitHub release'
-        required: true
-        default: true
-        type: boolean
-      mark_prerelease:
-        description: 'Mark as prerelease'
-        required: true
-        default: false
-        type: boolean
-      play_track:
-        description: 'Google Play track'
-        required: true
-        default: 'production'
-        type: choice
-        options: [none, internal, alpha, beta, production]
-      bump_type:
-        description: 'Version bump type'
-        required: true
-        default: "patch"
-        type: choice
-        options:
-          - none
-          - patch
-          - minor
-          - major
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: fluffy-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    uses: mlm-games/ci/.github/workflows/android-release.yml@v1
-    with:
-      publish-release: ${{ inputs.publish_github_release }}
-      app-name: Fluffy
-      app-slug: fluffy
-      application-id: app.fluffy
-      play-track: ${{ inputs.upload_to_play && inputs.play_track || 'none' }}
-      bump-type: ${{ inputs.bump_type }}
-      prerelease: ${{ inputs.mark_prerelease }}
-    secrets:
-      KEYSTORE: ${{ secrets.KEYSTORE }}
-      KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
-      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require stable signing configuration before spending build time
+        env:
+          SIGNING: ${{ secrets.FLUFFY_SIGNING }}
+          CERT: ${{ vars.FLUFFY_SIGNING_CERT_SHA256 }}
+        run: |
+          test -n "$SIGNING" || { echo "::error::Configure FLUFFY_SIGNING first"; exit 1; }
+          [[ "$CERT" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "::error::Configure FLUFFY_SIGNING_CERT_SHA256 first"; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: corretto
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+          cache-cleanup: on-success
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37 build-tools;36.0.0 platform-tools'
+      - name: Test and compile a single optimized ARM64 APK
+        run: ./gradlew --build-cache :app:testReleaseUnitTest :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
+      - name: Collect one unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find app/build/outputs/apk/release -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          mkdir -p unsigned
+          cp "${apks[0]}" unsigned/Fluffy-Dual-Pane-unsigned.apk
+          cd unsigned
+          sha256sum Fluffy-Dual-Pane-unsigned.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-arm64
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      # No source checkout and no Gradle in the job that uses the private key.
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-arm64
+          path: unsigned
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'build-tools;36.0.0'
+      - name: Verify package and sign with the persistent fork key
+        shell: bash
+        env:
+          SIGNING: ${{ secrets.FLUFFY_SIGNING }}
+          EXPECTED_CERT: ${{ vars.FLUFFY_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          (cd unsigned && sha256sum -c SHA256SUMS.txt)
+          export KEY_PASSWORD="${SIGNING%%:*}"
+          key_b64="${SIGNING#*:}"
+          test -n "$KEY_PASSWORD" && test -n "$key_b64" && test "$SIGNING" != "$key_b64"
+          echo "::add-mask::$KEY_PASSWORD"
+          echo "::add-mask::$key_b64"
+          printf '%s' "$key_b64" | base64 --decode > "$keydir/signing.p12"
+          unset SIGNING key_b64
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          apk=unsigned/Fluffy-Dual-Pane-unsigned.apk
+          "$bt/aapt" dump badging "$apk" > "$keydir/badging.txt"
+          grep -F "package: name='com.worphworph.fluffy.dualpane'" "$keydir/badging.txt"
+          if grep -q '^application-debuggable' "$keydir/badging.txt"; then exit 1; fi
+          mkdir -p dist
+          "$bt/apksigner" sign --ks "$keydir/signing.p12" --ks-type PKCS12 --ks-key-alias fluffy-dual-pane --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out dist/Fluffy-Dual-Pane.apk "$apk"
+          unset KEY_PASSWORD
+          "$bt/apksigner" verify --verbose --print-certs dist/Fluffy-Dual-Pane.apk | tee "$keydir/cert.txt"
+          cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$keydir/cert.txt")
+          test "${cert,,}" = "${EXPECTED_CERT,,}" || { echo "::error::Signing certificate does not match the pinned fingerprint"; exit 1; }
+          (cd dist && sha256sum Fluffy-Dual-Pane.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Fluffy-Dual-Pane-APK
+          path: dist/
+          if-no-files-found: error

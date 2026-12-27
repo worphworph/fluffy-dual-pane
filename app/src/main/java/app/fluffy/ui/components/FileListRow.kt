@@ -48,6 +48,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -88,6 +93,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+
+enum class PaneRole { SINGLE, SOURCE, TARGET }
 
 data class RowModel(
     val name: String,
@@ -268,7 +275,9 @@ fun FileListRow(
     onOpenContent: (Uri, String) -> Unit,
     onOpenWith: (Uri, String) -> Unit,
     onClick: (() -> Unit)? = null,
-    onExtractHere: (() -> Unit)? = null
+    onExtractHere: (() -> Unit)? = null,
+    paneRole: PaneRole = PaneRole.SINGLE,
+    onSwitchPane: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val generation by DirectoryCounter.generation.collectAsState()
@@ -287,6 +296,20 @@ fun FileListRow(
                 .fillMaxWidth()
                 .focusGroup()
                 .focusProperties { canFocus = false }
+                .onPreviewKeyEvent { event ->
+                    when {
+                        paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft -> {
+                            if (event.type == KeyEventType.KeyUp) onToggleSelect(!selected)
+                            true
+                        }
+                        (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
+                            (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft) -> {
+                            if (event.type == KeyEventType.KeyUp) onSwitchPane()
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 .padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -311,7 +334,9 @@ fun FileListRow(
                         }
                     }
                     .focusProperties {
-                        right = if (model.isArchive && onExtractHere != null) rightFR else cbFR
+                        if (paneRole == PaneRole.SINGLE) {
+                            right = if (model.isArchive && onExtractHere != null) rightFR else cbFR
+                        }
                     },
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -352,7 +377,7 @@ fun FileListRow(
                 }
             }
 
-            if (model.isArchive && onExtractHere != null) {
+            if (paneRole == PaneRole.SINGLE && model.isArchive && onExtractHere != null) {
                 IconButton(
                     onClick = onExtractHere,
                     modifier = Modifier
@@ -368,17 +393,22 @@ fun FileListRow(
                 }
             }
 
-            Checkbox(
-                checked = selected,
-                onCheckedChange = { onToggleSelect(it) },
-                modifier = Modifier
-                    .focusRequester(cbFR)
-                    .focusable()
-                    .semantics { role = Role.Checkbox }
-                    .focusProperties {
-                        left = if (model.isArchive && onExtractHere != null) rightFR else mainFR
+            if (paneRole != PaneRole.TARGET) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelect(it) },
+                    modifier = if (paneRole == PaneRole.SOURCE) {
+                        Modifier.focusProperties { canFocus = false }.semantics { role = Role.Checkbox }
+                    } else {
+                        Modifier.focusRequester(cbFR)
+                            .focusable()
+                            .semantics { role = Role.Checkbox }
+                            .focusProperties {
+                                left = if (model.isArchive && onExtractHere != null) rightFR else mainFR
+                            }
                     }
-            )
+                )
+            }
         }
     }
 }

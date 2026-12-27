@@ -371,4 +371,13 @@
     <string name="remount_action">Zamontuj ponownie</string>
 
     <string name="pdf_color_mode_color">Zachowaj kolory</string>
+
+    <string name="single_pane">Jeden panel</string>
+    <string name="dual_pane">Dwa panele</string>
+    <string name="left_pane">Lewy panel</string>
+    <string name="right_pane">Prawy panel</string>
+    <string name="copy_to_other_pane">Kopiuj do drugiego panelu</string>
+    <string name="move_to_other_pane">Przenieś do drugiego panelu</string>
+    <string name="same_pane_destination">Otwórz inny folder docelowy w drugim panelu.</string>
+    <string name="choose_right_destination">Otwórz folder docelowy w prawym panelu.</string>
 </resources>

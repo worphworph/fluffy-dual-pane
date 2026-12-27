@@ -427,4 +427,13 @@
     <string name="remote_invalid">Check the name, host and port</string>
 
     <string name="pdf_color_mode_color">Keep colors</string>
+
+    <string name="single_pane">Single pane</string>
+    <string name="dual_pane">Dual pane</string>
+    <string name="left_pane">Left pane</string>
+    <string name="right_pane">Right pane</string>
+    <string name="copy_to_other_pane">Copy to other pane</string>
+    <string name="move_to_other_pane">Move to other pane</string>
+    <string name="same_pane_destination">Open a different destination folder in the other pane.</string>
+    <string name="choose_right_destination">Open the destination folder in the right pane.</string>
 </resources>

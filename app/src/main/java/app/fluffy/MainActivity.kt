@@ -12,6 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -61,12 +63,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -75,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
@@ -106,6 +115,7 @@ import app.fluffy.shell.RemountApprover
 import app.fluffy.shell.ShizukuAccess
 import app.fluffy.ui.components.ConfirmationDialog
 import app.fluffy.ui.components.DirectoryCounter
+import app.fluffy.ui.components.PaneRole
 import app.fluffy.ui.components.snackbar.LauncherSnackbarHost
 import app.fluffy.ui.components.snackbar.SnackbarManager
 import app.fluffy.ui.screens.ArchiveViewerScreen
@@ -172,6 +182,21 @@ class MainActivity : AppCompatActivity() {
     private val trashManager: TrashManager by inject()
 
     private val filesVM: FileBrowserViewModel by viewModel()
+    private var rightFilesVM: FileBrowserViewModel? = null
+    private var activeRight by mutableStateOf(false)
+    private fun rightBrowser(): FileBrowserViewModel =
+        rightFilesVM ?: ViewModelProvider(this, FileBrowserViewModelFactory)
+            .get("fluffy-right-pane", FileBrowserViewModel::class.java).also { rightFilesVM = it }
+    private fun activeBrowser(): FileBrowserViewModel =
+        if (activeRight) rightFilesVM ?: filesVM else filesVM
+    private fun refreshBrowsers() {
+        filesVM.refreshCurrentDir()
+        rightFilesVM?.refreshCurrentDir()
+    }
+    private fun refreshBrowserPermissions() {
+        filesVM.onPermissionsChanged()
+        rightFilesVM?.onPermissionsChanged()
+    }
     private val tasksVM: TasksViewModel by viewModel()
     private val settingsVM: SettingsViewModel by viewModel()
 
@@ -199,7 +224,7 @@ class MainActivity : AppCompatActivity() {
     ) { permissions ->
         val allGranted = permissions.values.all { it }
         if (allGranted) {
-            filesVM.onPermissionsChanged()
+            refreshBrowserPermissions()
         }
     }
 
@@ -207,7 +232,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         if (storageAccessPolicy.hasFullFileSystemAccess()) {
-            filesVM.onPermissionsChanged()
+            refreshBrowserPermissions()
         } else {
             requestRegularStoragePermissions()
         }
@@ -291,6 +316,7 @@ class MainActivity : AppCompatActivity() {
         checkStoragePermissions()
 
         pickRoot = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val callback = pendingFolderCallback
             clearFolderPicker()
             uri?.let {
                 // SAF tree selection; persistable grants only make sense for content://
@@ -300,7 +326,7 @@ class MainActivity : AppCompatActivity() {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     )
                 }
-                filesVM.openRoot(it)
+                if (callback != null) callback(it) else activeBrowser().openRoot(it)
             }
         }
 
@@ -329,6 +355,18 @@ class MainActivity : AppCompatActivity() {
                 )
 
                 val browserState by filesVM.state.collectAsState()
+                val config = LocalConfiguration.current
+                val panePrefs = remember { getSharedPreferences("dual_pane", Context.MODE_PRIVATE) }
+                val television = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+                    android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                val wide = config.screenWidthDp >= 720 && config.screenWidthDp > config.screenHeightDp
+                var twoPanes by rememberSaveable { mutableStateOf(panePrefs.getBoolean("enabled", television)) }
+                val allowTwoPanes = wide && !isPickerMode && !isTreePickMode && !isCreateDocumentMode
+                val dualMode = allowTwoPanes && twoPanes
+                val otherVM = if (dualMode) remember { rightBrowser() } else null
+                val rightState = if (otherVM != null) otherVM.state.collectAsState().value else null
+                val activeState = if (activeRight && rightState != null) rightState else browserState
+                LaunchedEffect(dualMode) { if (!dualMode) activeRight = false }
                 val workInfos by tasksVM.workInfos.collectAsState()
                 val queuedTasks by tasksVM.queuedTasks.collectAsState()
                 val pendingRun by tasksVM.pendingRun.collectAsState()
@@ -347,7 +385,7 @@ class MainActivity : AppCompatActivity() {
                             DirectoryCounter.invalidateAll()
                         }
                     }
-                    if (refreshNeeded) filesVM.refreshCurrentDir()
+                    if (refreshNeeded) refreshBrowsers()
                 }
 
                 var seenRunning by rememberSaveable { mutableStateOf(emptySet<String>()) }
@@ -360,13 +398,14 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                LaunchedEffect(browserState.pendingAction) {
-                    when (val action = browserState.pendingAction) {
+                val observePending: @Composable (FileBrowserViewModel, FileBrowserState) -> Unit = { paneVM, paneState ->
+                LaunchedEffect(paneState.pendingAction) {
+                    when (val action = paneState.pendingAction) {
                         is PendingAction.OpenFile -> {
                             val name = action.uri.lastPathSegment?.lowercase() ?: ""
                             if (FileSystemAccess.isArchiveFile(name)) {
                                 backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
-                                filesVM.clearPendingAction()
+                                paneVM.clearPendingAction()
                             } else {
                                 lifecycleScope.launch {
                                     val display = io.queryDisplayName(action.uri)
@@ -398,19 +437,23 @@ class MainActivity : AppCompatActivity() {
                                     }.onFailure {
                                         AppLog.w("MainActivity", "openContent failed", it)
                                     }
-                                    filesVM.clearPendingAction()
+                                    paneVM.clearPendingAction()
                                 }
                             }
                         }
 
                         is PendingAction.OpenArchive -> {
                             backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
-                            filesVM.clearPendingAction()
+                            paneVM.clearPendingAction()
                         }
 
                         else -> Unit
                     }
                 }
+
+                }
+                observePending(filesVM, browserState)
+                if (otherVM != null && rightState != null) observePending(otherVM, rightState)
 
                 val content: @Composable () -> Unit = {
                     // Root surface for background; keep transparent if you rely on wallpaper etc.
@@ -426,12 +469,19 @@ class MainActivity : AppCompatActivity() {
                             ),
                             entryProvider = entryProvider {
                                 entry<ScreenKey.Files> {
+                                    val renderPane: @Composable (FileBrowserViewModel, FileBrowserState, Uri?, Boolean, PaneRole, FocusRequester?, () -> Unit) -> Unit =
+                                        { paneVM, paneState, targetDir, panelActive, paneRole, contentFocus, switchPane ->
                                     FileBrowserScreen(
-                                        state = browserState,
+                                        state = paneState,
+                                        backEnabled = panelActive,
+                                        paneRole = paneRole,
+                                        onSwitchPane = switchPane,
+                                        paneContentFocus = contentFocus,
+                                        directTransfer = paneRole == PaneRole.SOURCE && !s.taskMode,
                                         isPickerMode = isPickerMode && !isTreePickMode && !isCreateDocumentMode,
                                         onPickFile = { uri -> returnPickedFile(uri) },
 
-                                        onPickRoot = { launchPickRootOrFallback(s.alwaysUseInAppFolderPicker) },
+                                        onPickRoot = { launchPickRootOrFallback(s.alwaysUseInAppFolderPicker, paneVM) },
 
                                         // In-app folder picker (fallback)
                                         pickFolderMode = showInAppFolderPicker.value,
@@ -454,8 +504,8 @@ class MainActivity : AppCompatActivity() {
                                         onCancelTreePick = { setResult(RESULT_CANCELED); finish() },
                                         onCreateDocumentConfirmed = { parentUri, name -> returnCreatedDocument(parentUri, name) },
 
-                                        onOpenDir = { filesVM.openDir(it) },
-                                        onBack = { filesVM.goUp() },
+                                        onOpenDir = { paneVM.openDir(it) },
+                                        onBack = { paneVM.goUp() },
 
                                         onExtractArchive = { archive, targetDir ->
                                             extractWithConfirm(
@@ -481,7 +531,7 @@ class MainActivity : AppCompatActivity() {
                                                 )
                                             } else {
                                                 val target = req.targetDir
-                                                    ?: getCurrentDirUri(filesVM.state.value)
+                                                    ?: getCurrentDirUri(paneVM.state.value)
                                                 if (target == null) return@zip
                                                 confirmShellWrite(target) {
                                                     tasksVM.enqueueCreateZip(
@@ -524,7 +574,7 @@ class MainActivity : AppCompatActivity() {
                                                 )
                                             } else {
                                                 val target = targetDir
-                                                    ?: getCurrentDirUri(filesVM.state.value)
+                                                    ?: getCurrentDirUri(paneVM.state.value)
                                                     ?: return@sevenZ
                                                 confirmShellWrite(target) {
                                                     tasksVM.enqueueCreate7z(
@@ -543,8 +593,8 @@ class MainActivity : AppCompatActivity() {
                                         onOpenTasks = { showTaskCenter = true },
                                         onAddBookmark = { name ->
                                             if (name.isNotBlank()) {
-                                                filesVM.buildBookmarkFromCurrentLocation(name)?.let { bookmark ->
-                                                    filesVM.addBookmark(bookmark)
+                                                paneVM.buildBookmarkFromCurrentLocation(name)?.let { bookmark ->
+                                                    paneVM.addBookmark(bookmark)
                                                 }
                                             }
                                         },
@@ -577,7 +627,7 @@ class MainActivity : AppCompatActivity() {
                                                         list.forEach { io.deleteTree(it) }
                                                     }
                                                 }
-                                                filesVM.refreshCurrentDir()
+                                                refreshBrowsers()
                                             }
                                         },
 
@@ -587,8 +637,15 @@ class MainActivity : AppCompatActivity() {
                                                     QueuedTask.Copy(sources = list.map { it.toString() })
                                                 )
                                             } else {
-                                                pendingAction = PendingAction.Copy(list)
-                                                launchPickTargetDirOrFallback(s.alwaysUseInAppFolderPicker)
+                                                if (paneRole == PaneRole.SOURCE && targetDir == null) {
+                                                    lifecycleScope.launch { snackbar.show(getString(R.string.choose_right_destination)) }
+                                                } else if (targetDir != null && DualPaneTransferPolicy.blocked(list, getCurrentDirUri(paneState), targetDir)) {
+                                                    lifecycleScope.launch { snackbar.show(getString(R.string.same_pane_destination)) }
+                                                } else {
+                                                    pendingAction = PendingAction.Copy(list)
+                                                    if (targetDir != null) handleTargetDirPicked(targetDir)
+                                                    else launchPickTargetDirOrFallback(s.alwaysUseInAppFolderPicker)
+                                                }
                                             }
                                         },
 
@@ -598,8 +655,15 @@ class MainActivity : AppCompatActivity() {
                                                     QueuedTask.Move(sources = list.map { it.toString() })
                                                 )
                                             } else {
-                                                pendingAction = PendingAction.Move(list)
-                                                launchPickTargetDirOrFallback(s.alwaysUseInAppFolderPicker)
+                                                if (paneRole == PaneRole.SOURCE && targetDir == null) {
+                                                    lifecycleScope.launch { snackbar.show(getString(R.string.choose_right_destination)) }
+                                                } else if (targetDir != null && DualPaneTransferPolicy.blocked(list, getCurrentDirUri(paneState), targetDir)) {
+                                                    lifecycleScope.launch { snackbar.show(getString(R.string.same_pane_destination)) }
+                                                } else {
+                                                    pendingAction = PendingAction.Move(list)
+                                                    if (targetDir != null) handleTargetDirPicked(targetDir)
+                                                    else launchPickTargetDirOrFallback(s.alwaysUseInAppFolderPicker)
+                                                }
                                             }
                                         },
 
@@ -615,7 +679,7 @@ class MainActivity : AppCompatActivity() {
                                                             if (!ok) failed++
                                                             DirectoryCounter.invalidateParent(it)
                                                         }
-                                                        filesVM.refreshCurrentDir()
+                                                        refreshBrowsers()
                                                         if (failed > 0) {
                                                             snackbar.show(getString(R.string.delete_failed_n, failed))
                                                         }
@@ -638,14 +702,14 @@ class MainActivity : AppCompatActivity() {
                                                     withContext(Dispatchers.IO) {
                                                         io.rename(uri, newName)
                                                     }
-                                                    filesVM.refreshCurrentDir()
+                                                    refreshBrowsers()
                                                 }
                                             }
                                         },
 
-                                        onCreatedItemHandled = { filesVM.clearCreatedItem() },
+                                        onCreatedItemHandled = { paneVM.clearCreatedItem() },
 
-                                        onOpenFile = { file -> filesVM.openFile(file) },
+                                        onOpenFile = { file -> paneVM.openFile(file) },
 
                                         onQuickAccessClick = { item ->
                                             if (item.uri?.scheme == "fluffy-connections") {
@@ -657,7 +721,7 @@ class MainActivity : AppCompatActivity() {
                                                         val ok = ShizukuAccess.ensurePermission()
                                                         if (!ok) return@launch
                                                     }
-                                                    filesVM.openQuickAccessItem(item)
+                                                    paneVM.openQuickAccessItem(item)
                                                 }
                                             }
                                         },
@@ -667,29 +731,29 @@ class MainActivity : AppCompatActivity() {
                                                     val ok = ShizukuAccess.ensurePermission()
                                                     if (!ok) return@launch
                                                 }
-                                                filesVM.navigateToBookmark(bookmark)
+                                                paneVM.navigateToBookmark(bookmark)
                                             }
                                         },
                                         onRemoveBookmark = { bookmark ->
-                                            filesVM.removeBookmark(bookmark)
+                                            paneVM.removeBookmark(bookmark)
                                         },
-                                        customBookmarks = filesVM.customBookmarks.collectAsState().value,
+                                        customBookmarks = paneVM.customBookmarks.collectAsState().value,
 
                                         onRequestPermission = { requestStoragePermission() },
-                                        onShowQuickAccess = { filesVM.showQuickAccess() },
+                                        onShowQuickAccess = { paneVM.showQuickAccess() },
                                         onCreateFolder = { name ->
-                                            filesVM.createNewFolder(name)
-                                            getCurrentDirUri(browserState)?.let { DirectoryCounter.invalidate(it) }
+                                            paneVM.createNewFolder(name)
+                                            getCurrentDirUri(paneState)?.let { DirectoryCounter.invalidate(it) }
                                         },
                                         onCreateFile = { name ->
-                                            filesVM.createNewFile(name)
-                                            getCurrentDirUri(browserState)?.let { DirectoryCounter.invalidate(it) }
+                                            paneVM.createNewFile(name)
+                                            getCurrentDirUri(paneState)?.let { DirectoryCounter.invalidate(it) }
                                         },
                                         onPasteClipboard = { name ->
                                             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                                             val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-                                            filesVM.createFileFromClipboard(name, text)
-                                            getCurrentDirUri(browserState)?.let { DirectoryCounter.invalidate(it) }
+                                            paneVM.createFileFromClipboard(name, text)
+                                            getCurrentDirUri(paneState)?.let { DirectoryCounter.invalidate(it) }
                                         },
 
                                         onShareSelected = { uris ->
@@ -746,6 +810,90 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         },
                                     )
+                                        }
+                                    val folderPicker = showInAppFolderPicker.value
+                                    if (allowTwoPanes && !folderPicker) {
+                                        val leftFocus = remember { FocusRequester() }
+                                        val rightFocus = remember { FocusRequester() }
+                                        val leftContentFocus = remember { FocusRequester() }
+                                        val rightContentFocus = remember { FocusRequester() }
+                                        fun focusLeft() {
+                                            if (!runCatching { leftContentFocus.requestFocus() }.getOrDefault(false)) runCatching { leftFocus.requestFocus() }
+                                        }
+                                        fun focusRight() {
+                                            if (!runCatching { rightContentFocus.requestFocus() }.getOrDefault(false)) runCatching { rightFocus.requestFocus() }
+                                        }
+                                        Column(Modifier.fillMaxSize()) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                TextButton(onClick = {
+                                                    twoPanes = !twoPanes
+                                                    panePrefs.edit().putBoolean("enabled", twoPanes).apply()
+                                                    if (!twoPanes) activeRight = false
+                                                }) {
+                                                    Text(stringResource(if (dualMode) R.string.single_pane else R.string.dual_pane))
+                                                }
+                                                if (dualMode) {
+                                                    Row {
+                                                        TextButton(onClick = {
+                                                            activeRight = false
+                                                            focusLeft()
+                                                        }) { Text(stringResource(R.string.left_pane)) }
+                                                        TextButton(onClick = {
+                                                            activeRight = true
+                                                            focusRight()
+                                                        }) { Text(stringResource(R.string.right_pane)) }
+                                                    }
+                                                }
+                                            }
+                                            if (dualMode && otherVM != null && rightState != null) {
+                                                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    val focusColor = MaterialTheme.colorScheme.primary
+                                                    val quietColor = MaterialTheme.colorScheme.outlineVariant
+                                                    key("left-pane") {
+                                                        Box(
+                                                            Modifier.weight(1f).fillMaxSize()
+                                                                .border(2.dp, if (!activeRight) focusColor else quietColor)
+                                                                .padding(2.dp)
+                                                                .focusRequester(leftFocus)
+                                                                .onFocusChanged { if (it.hasFocus) activeRight = false }
+                                                                .focusRestorer()
+                                                                .focusGroup()
+                                                        ) {
+                                                            renderPane(filesVM, browserState, getCurrentDirUri(rightState), !activeRight, PaneRole.SOURCE, leftContentFocus) {
+                                                                focusRight()
+                                                            }
+                                                        }
+                                                    }
+                                                    key("right-pane") {
+                                                        Box(
+                                                            Modifier.weight(1f).fillMaxSize()
+                                                                .border(2.dp, if (activeRight) focusColor else quietColor)
+                                                                .padding(2.dp)
+                                                                .focusRequester(rightFocus)
+                                                                .onFocusChanged { if (it.hasFocus) activeRight = true }
+                                                                .focusRestorer()
+                                                                .focusGroup()
+                                                        ) {
+                                                            renderPane(otherVM, rightState, null, activeRight, PaneRole.TARGET, rightContentFocus) {
+                                                                focusLeft()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Box(Modifier.weight(1f).fillMaxWidth()) { renderPane(filesVM, browserState, null, true, PaneRole.SINGLE, null) {} }
+                                            }
+                                        }
+                                    } else {
+                                        // External or in-app document pickers retain the original one-pane flow.
+                                        val pickerVM = if (folderPicker) activeBrowser() else filesVM
+                                        val pickerState = if (pickerVM === otherVM && rightState != null) rightState else browserState
+                                        renderPane(pickerVM, pickerState, null, true, PaneRole.SINGLE, null) {}
+                                    }
                                 }
 
                                 entry<ScreenKey.Archive> { args ->
@@ -755,9 +903,9 @@ class MainActivity : AppCompatActivity() {
                                         onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
                                         onExtractTo = { arch, pwd ->
                                             // reuse your existing logic: try current dir first; else prompt
-                                            val currentDir = when (val location = browserState.currentLocation) {
+                                            val currentDir = when (val location = activeState.currentLocation) {
                                                 is BrowseLocation.FileSystem -> Uri.fromFile(location.file)
-                                                is BrowseLocation.SAF -> browserState.currentDir
+                                                is BrowseLocation.SAF -> activeState.currentDir
                                                 else -> null
                                             }
                                             if (currentDir != null) {
@@ -778,9 +926,9 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         },
                                         onExtractSelected = { arch, paths, pwd ->
-                                            val currentDir = when (val location = browserState.currentLocation) {
+                                            val currentDir = when (val location = activeState.currentLocation) {
                                                 is BrowseLocation.FileSystem -> Uri.fromFile(location.file)
-                                                is BrowseLocation.SAF -> browserState.currentDir
+                                                is BrowseLocation.SAF -> activeState.currentDir
                                                 else -> null
                                             }
                                             if (currentDir != null) {
@@ -801,7 +949,7 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         },
                                         onOpenAsFolder = { dirUri ->
-                                            filesVM.openDir(dirUri)
+                                            activeBrowser().openDir(dirUri)
                                             if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                         }
                                     )
@@ -818,9 +966,9 @@ class MainActivity : AppCompatActivity() {
                                             val target = if (hit.isDir) hit.uri else parentDirUriOf(hit.uri)
                                             val path = if (target.scheme == "file") target.path else null
                                             if (path != null) {
-                                                filesVM.openFileSystemPath(File(path))
+                                                activeBrowser().openFileSystemPath(File(path))
                                             } else {
-                                                filesVM.openDir(target)
+                                                activeBrowser().openDir(target)
                                             }
                                             if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                         },
@@ -863,7 +1011,7 @@ class MainActivity : AppCompatActivity() {
                                                     duplicatesVm.clearSelection()
                                                 }
                                                 duplicatesVm.clearSelection()
-                                                filesVM.refreshCurrentDir()
+                                                refreshBrowsers()
                                                 duplicatesVm.rescan()
                                             }
                                         },
@@ -875,7 +1023,7 @@ class MainActivity : AppCompatActivity() {
                                     ConnectionsScreen(
                                         onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
                                         onOpenConnection = { connection ->
-                                            filesVM.openRemote(connection)
+                                            activeBrowser().openRemote(connection)
                                             if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
                                         }
                                     )
@@ -941,7 +1089,7 @@ class MainActivity : AppCompatActivity() {
                         TaskCenterSheet(
                             workInfos = workInfos,
                             queuedTasks = queuedTasks,
-                            currentDir = getCurrentDirUri(browserState),
+                            currentDir = getCurrentDirUri(activeState),
                             onRunHere = ::runQueuedTaskHere,
                             onChooseFolder = { task ->
                                 chooseTargetForQueuedTask(task, s.alwaysUseInAppFolderPicker)
@@ -1013,7 +1161,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         DirectoryCounter.invalidateAll()
-        filesVM.refreshCurrentDir()
+        refreshBrowsers()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1055,8 +1203,8 @@ class MainActivity : AppCompatActivity() {
         pendingFolderCallback = null
     }
 
-    private fun launchPickRootOrFallback(alwaysInApp: Boolean) {
-        launchTreePicker(alwaysInApp, "Choose root folder", pickRoot) { uri -> filesVM.openRoot(uri) }
+    private fun launchPickRootOrFallback(alwaysInApp: Boolean, paneVM: FileBrowserViewModel = activeBrowser()) {
+        launchTreePicker(alwaysInApp, "Choose root folder", pickRoot) { uri -> paneVM.openRoot(uri) }
     }
 
     private fun launchPickTargetDirOrFallback(
@@ -1148,7 +1296,7 @@ class MainActivity : AppCompatActivity() {
     private fun runQueuedTaskHere(task: QueuedTask) {
         if (!tasksVM.claimTask(task)) return
         showTaskCenter = false
-        val dir = getCurrentDirUri(filesVM.state.value)
+        val dir = getCurrentDirUri(activeBrowser().state.value)
         if (dir == null) {
             tasksVM.releaseClaim()
             snackbar.show(getString(R.string.no_folder_for_task))

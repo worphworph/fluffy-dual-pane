@@ -120,7 +120,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -150,6 +152,7 @@ import app.fluffy.ui.components.FileListRow
 import app.fluffy.ui.components.DialogCloseButton
 import app.fluffy.ui.components.ItemPropertiesDialog
 import app.fluffy.ui.components.RowModel
+import app.fluffy.ui.components.PaneRole
 import app.fluffy.ui.components.TvDialogScrollBox
 import app.fluffy.ui.components.toRowModel
 import app.fluffy.ui.dialogs.AddBookmarkDialog
@@ -244,6 +247,11 @@ fun FileBrowserScreen(
     onPickTreeFolder: (Uri) -> Unit = {},
     onCancelTreePick: () -> Unit = {},
     onCreateDocumentConfirmed: (Uri, String) -> Unit = { _, _ -> },
+    backEnabled: Boolean = true,
+    directTransfer: Boolean = false,
+    paneRole: PaneRole = PaneRole.SINGLE,
+    onSwitchPane: () -> Unit = {},
+    paneContentFocus: FocusRequester? = null,
 ) {
     val shellIo: ShellIo = koinInject()
     val safIo: app.fluffy.io.SafIo = koinInject()
@@ -299,7 +307,8 @@ fun FileBrowserScreen(
         else -> null
     }
 
-    val anySelected = selected.isNotEmpty() || selectedFiles.isNotEmpty()
+    val selectionAllowed = paneRole != PaneRole.TARGET
+    val anySelected = selectionAllowed && (selected.isNotEmpty() || selectedFiles.isNotEmpty())
 
     val isShellDir = state.currentDir?.scheme in listOf("root", "shizuku", "sftp", "ftp", "smb", "webdav")
     val isFileSystemDir = state.currentLocation is BrowseLocation.FileSystem
@@ -342,11 +351,11 @@ fun FileBrowserScreen(
         searchQuery = ""
     }
 
-    BackHandler(enabled = searchActive) {
+    BackHandler(enabled = backEnabled && searchActive) {
         closeSearch()
     }
 
-    BackHandler(enabled = canGoBack && !searchActive) {
+    BackHandler(enabled = backEnabled && canGoBack && !searchActive) {
         onBack()
     }
 
@@ -354,6 +363,7 @@ fun FileBrowserScreen(
     val allSelected = (selected.size + selectedFiles.size) == totalItems && totalItems > 0
 
     fun toggleSelectAll() {
+        if (!selectionAllowed) return
         if (allSelected) {
             selected.clear()
             selectedFiles.clear()
@@ -529,7 +539,7 @@ fun FileBrowserScreen(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 onDismissRequest = { overflowMenuExpanded = false }
                             ) {
-                                if (currentLocation !is BrowseLocation.QuickAccess && totalItems > 0 && !pickFolderMode) {
+                                if (selectionAllowed && currentLocation !is BrowseLocation.QuickAccess && totalItems > 0 && !pickFolderMode) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -622,7 +632,7 @@ fun FileBrowserScreen(
                                         }
                                     )
                                 }
-                                if (currentLocation !is BrowseLocation.QuickAccess) {
+                                if (paneRole == PaneRole.SINGLE && currentLocation !is BrowseLocation.QuickAccess) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(stringResource(if (viewMode == 0) R.string.option_grid else R.string.option_list))
@@ -727,7 +737,7 @@ fun FileBrowserScreen(
 
                 // Animated selection action bar (disabled during picker/folder-pick mode)
                 AnimatedVisibility(
-                    visible = (selected.isNotEmpty() || selectedFiles.isNotEmpty()) &&
+                    visible = anySelected &&
                             currentLocation !is BrowseLocation.QuickAccess &&
                             !isPickerMode &&
                             !pickFolderMode,
@@ -784,6 +794,23 @@ fun FileBrowserScreen(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    val transferChips: @Composable () -> Unit = {
+                                    AssistChip(
+                                        onClick = { onCopySelected(allSelectedUris) },
+                                        label = { Text(stringResource(if (directTransfer) R.string.copy_to_other_pane else R.string.copy)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
+                                        }
+                                    )
+                                    AssistChip(
+                                        onClick = { onMoveSelected(allSelectedUris); selected.clear(); selectedFiles.clear() },
+                                        label = { Text(stringResource(if (directTransfer) R.string.move_to_other_pane else R.string.move)) },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp))
+                                        }
+                                    )
+                                    }
+                                    if (paneRole == PaneRole.SOURCE) transferChips()
                                     AssistChip(
                                         onClick = { showZipNameDialog = true },
                                         label = { Text(stringResource(R.string.zip)) },
@@ -819,20 +846,7 @@ fun FileBrowserScreen(
                                             Icon(Icons.Default.Share, null, Modifier.size(18.dp))
                                         }
                                     )
-                                    AssistChip(
-                                        onClick = { onCopySelected(allSelectedUris) },
-                                        label = { Text(stringResource(R.string.copy)) },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.ContentCopy, null, Modifier.size(18.dp))
-                                        }
-                                    )
-                                    AssistChip(
-                                        onClick = { onMoveSelected(allSelectedUris); selected.clear(); selectedFiles.clear() },
-                                        label = { Text(stringResource(R.string.move)) },
-                                        leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Filled.DriveFileMove, null, Modifier.size(18.dp))
-                                        }
-                                    )
+                                    if (paneRole != PaneRole.SOURCE) transferChips()
                                     AssistChip(
                                         onClick = {
                                             onDeleteSelected(allSelectedUris)
@@ -888,7 +902,7 @@ fun FileBrowserScreen(
             }
         }
     ) {
-        val isGrid = viewMode == 1
+        val isGrid = paneRole == PaneRole.SINGLE && viewMode == 1
 
         val scrollKey = state.currentDir?.path?.takeIf { it.isNotBlank() }
             ?: currentDirUri?.toString()
@@ -958,11 +972,16 @@ fun FileBrowserScreen(
                     onOpenContent = onOpenContent,
                     onOpenWith = onOpenWith,
                     onClick = onClick,
-                    onExtractHere = onExtractHere,
+                    onExtractHere = if (paneRole == PaneRole.TARGET) null else onExtractHere,
+                    paneRole = paneRole,
+                    onSwitchPane = onSwitchPane,
                 )
             }
         }
 
+        val contentFocusModifier = if (paneContentFocus != null) {
+            Modifier.focusRequester(paneContentFocus).focusRestorer().focusGroup()
+        } else Modifier
         when (currentLocation) {
             is BrowseLocation.QuickAccess -> {
                 QuickAccessView(
@@ -974,7 +993,12 @@ fun FileBrowserScreen(
                     onRequestPermission = onRequestPermission,
                     onPickFolder = onPickRoot,
                     hasPermission = state.canAccessFileSystem,
-                    modifier = Modifier.padding(it)
+                    modifier = Modifier.padding(it).then(contentFocusModifier).onPreviewKeyEvent { event ->
+                        val switch = (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
+                            (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft)
+                        if (switch && event.type == KeyEventType.KeyUp) onSwitchPane()
+                        switch
+                    }
                 )
             }
 
@@ -995,21 +1019,22 @@ fun FileBrowserScreen(
                     val listMod = Modifier
                         .fillMaxSize()
                         .padding(it)
+                        .then(contentFocusModifier)
 
                     val content: @Composable (RowModel) -> Unit = { model ->
                         val file = if (isFileSystemDir) {
                             model.uri.path?.let(::File)
                         } else null
-                        val isSelected = !pickFolderMode && when {
+                        val isSelected = selectionAllowed && !pickFolderMode && when {
                             file != null -> selectedFiles.contains(file)
                             else -> selected.contains(model.uri)
                         }
                         FileBrowserEntry(
                             model = model,
                             selected = isSelected,
-                            hasSelection = !pickFolderMode && anySelected,
+                            hasSelection = paneRole == PaneRole.SINGLE && !pickFolderMode && anySelected,
                             onToggleSelect = { toggled ->
-                                if (pickFolderMode) return@FileBrowserEntry
+                                if (pickFolderMode || !selectionAllowed) return@FileBrowserEntry
                                 if (file != null) {
                                     if (toggled) selectedFiles.add(file) else selectedFiles.remove(file)
                                 } else {
