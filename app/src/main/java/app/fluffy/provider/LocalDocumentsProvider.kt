@@ -482,7 +482,7 @@ class LocalDocumentsProvider : DocumentsProvider() {
     }
 
     companion object {
-        const val AUTHORITY = "app.fluffy.documents"
+        const val AUTHORITY = app.fluffy.BuildConfig.APPLICATION_ID + ".documents"
         fun docUri(documentId: String, authority: String = AUTHORITY) =
             DocumentsContract.buildDocumentUri(authority, documentId)
         fun treeUri(documentId: String, authority: String = AUTHORITY) =

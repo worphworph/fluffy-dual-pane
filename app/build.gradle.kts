@@ -24,11 +24,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.fluffy"
+        applicationId = "com.worphworph.fluffy.dualpane"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1050
-        versionName = "4.7.4"
+        versionCode = 1051
+        versionName = "4.7.4-dual1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -69,7 +69,11 @@ android {
 
     buildTypes {
         getByName("release") {
-            signingConfig = signingConfigs.getByName("release")
+            // Public CI builds unsigned; the separate signing job owns the stable key.
+            if (System.getenv("KEYSTORE_PATH") != null && System.getenv("STORE_PASSWORD") != null &&
+                System.getenv("KEY_ALIAS") != null && System.getenv("KEY_PASSWORD") != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isDebuggable = false
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
