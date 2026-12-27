@@ -31,9 +31,6 @@ jobs:
         with:
           cache-read-only: false
           cache-cleanup: on-success
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'platforms;android-37 build-tools;36.0.0 platform-tools'
       - name: Test and compile a single optimized ARM64 APK
         run: ./gradlew --build-cache :app:testReleaseUnitTest :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
       - name: Collect one unsigned APK
@@ -62,9 +59,6 @@ jobs:
         with:
           name: unsigned-arm64
           path: unsigned
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'build-tools;36.0.0'
       - name: Verify package and sign with the persistent fork key
         shell: bash
         env:
@@ -83,7 +77,8 @@ jobs:
           echo "::add-mask::$key_b64"
           printf '%s' "$key_b64" | base64 --decode > "$keydir/signing.p12"
           unset SIGNING key_b64
-          bt="$ANDROID_HOME/build-tools/36.0.0"
+          bt=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)")
+          test -x "$bt/apksigner" && test -x "$bt/aapt"
           apk=unsigned/Fluffy-Dual-Pane-unsigned.apk
           "$bt/aapt" dump badging "$apk" > "$keydir/badging.txt"
           grep -F "package: name='com.worphworph.fluffy.dualpane'" "$keydir/badging.txt"
