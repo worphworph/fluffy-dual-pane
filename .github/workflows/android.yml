@@ -32,7 +32,7 @@ jobs:
           cache-read-only: false
           cache-cleanup: on-success
       - name: Test and compile a single optimized ARM64 APK
-        run: ./gradlew --build-cache :app:testReleaseUnitTest :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
+        run: ./gradlew --build-cache test :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
       - name: Collect one unsigned APK
         shell: bash
         run: |
