@@ -383,4 +383,11 @@
     <string name="go_to_top_bar">Przejdź do górnego paska</string>
     <string name="no_visible_files">Brak widocznych plików w katalogu</string>
     <string name="archive_action">Archiwizuj</string>
+    <string name="add_to_quick_access">Dodaj do Szybkiego dostępu</string>
+    <string name="manage_quick_access">Zarządzaj Szybkim dostępem i zakładkami</string>
+    <string name="quick_visible">Widoczny</string>
+    <string name="quick_hidden">Ukryty</string>
+    <string name="pin_quick_access">Przypnij do Szybkiego dostępu</string>
+    <string name="unpin_quick_access">Odepnij z Szybkiego dostępu</string>
+    <string name="remove_bookmark_prompt">Usunąć zakładkę %1$s? Pliki nie zostaną usunięte.</string>
 </resources>

@@ -439,4 +439,11 @@
     <string name="go_to_top_bar">Go to top bar</string>
     <string name="no_visible_files">No visible files in this folder</string>
     <string name="archive_action">Archive files</string>
+    <string name="add_to_quick_access">Add to Quick Access</string>
+    <string name="manage_quick_access">Manage Quick Access and bookmarks</string>
+    <string name="quick_visible">Visible</string>
+    <string name="quick_hidden">Hidden</string>
+    <string name="pin_quick_access">Pin to Quick Access</string>
+    <string name="unpin_quick_access">Unpin from Quick Access</string>
+    <string name="remove_bookmark_prompt">Remove bookmark %1$s? Files will not be deleted.</string>
 </resources>
