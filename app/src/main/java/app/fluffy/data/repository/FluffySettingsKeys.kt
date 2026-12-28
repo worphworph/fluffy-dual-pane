@@ -9,6 +9,8 @@ package app.fluffy.data.repository
  * resolves these instead.
  */
 object FluffySettingsKeys {
+    const val SETTING_ENABLE_INTEGRATED_READER = "fluffy.settings.enable_integrated_reader"
+    const val SETTING_ENABLE_INTEGRATED_READER_DESCRIPTION = "fluffy.settings.enable_integrated_reader_desc"
     const val SETTING_PDFIUM_VIEWER = "fluffy.settings.setting_pdfium_viewer"
     const val SETTING_PDFIUM_VIEWER_DESCRIPTION = "fluffy.settings.setting_pdfium_viewer_desc"
     const val SETTING_ENABLE_EBOOK_READER = "fluffy.settings.setting_enable_ebook_reader"

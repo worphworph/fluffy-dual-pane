@@ -234,6 +234,15 @@
         </activity>
 
         <activity
+            android:name=".ui.viewers.integrated.IntegratedPdfActivity"
+            android:label="@string/setting_enable_integrated_reader"
+            android:exported="false" />
+        <activity
+            android:name=".ui.viewers.integrated.IntegratedEbookActivity"
+            android:label="@string/setting_enable_integrated_reader"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.viewers.ebook.EbookReaderActivity"
             android:label="@string/setting_enable_ebook_reader"
             android:exported="false" />

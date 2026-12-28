@@ -501,4 +501,13 @@
     <string name="quick_change_icon">Change icon</string>
     <string name="shortcut_icon_cloud">Cloud</string>
     <string name="shortcut_icon_sd">SD card</string>
+    <string name="reader_bookmarks">Reading bookmarks</string>
+    <string name="reader_bookmark_add">Add current position</string>
+    <string name="reader_bookmark_saved">Current position saved</string>
+    <string name="reader_bookmarks_empty">No bookmarks in this document.</string>
+    <string name="reader_bookmark_page">Page %1$d</string>
+    <string name="reader_bookmark_location">Saved position</string>
+    <string name="reader_bookmark_remove">Remove bookmark</string>
+    <string name="setting_enable_integrated_reader">Integrated reader (experimental)</string>
+    <string name="setting_enable_integrated_reader_desc">Use the new internal PDF, EPUB and CBZ reader. Switching off retains the existing readers.</string>
 </resources>
