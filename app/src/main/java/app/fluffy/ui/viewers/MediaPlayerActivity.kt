@@ -2,6 +2,7 @@
 
 package app.fluffy.ui.viewers
 
+import androidx.compose.foundation.focusGroup
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
@@ -105,7 +106,28 @@ internal fun MediaPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showVolumeDialog by remember { mutableStateOf(false) }
-    var controlsFocused by remember { mutableStateOf(false) }
+    var bottomFocused by remember { mutableStateOf(false) }
+    var toolbarFocused by remember { mutableStateOf(false) }
+    var toolbarSession by remember { mutableStateOf(false) }
+    var toolbarRequested by remember { mutableStateOf(false) }
+    val toolbarFR = remember { FocusRequester() }
+    val sliderFR = remember { FocusRequester() }
+    val rewindFR = remember { FocusRequester() }
+    val playFR = remember { FocusRequester() }
+    val fwdFR = remember { FocusRequester() }
+    val volumeFR = remember { FocusRequester() }
+    val loopFR = remember { FocusRequester() }
+    val speedFR = remember { FocusRequester() }
+    var lastBottomFocus by remember { mutableStateOf(playFR) }
+    var lastButtonFocus by remember { mutableStateOf(playFR) }
+    val controlsFocused = bottomFocused || toolbarFocused || toolbarSession
+    LaunchedEffect(controlsVisible, toolbarRequested) {
+        if (controlsVisible && toolbarRequested) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { toolbarFR.requestFocus() }
+            toolbarRequested = false
+        }
+    }
     var interactionTick by remember { mutableIntStateOf(0) }
     var savedPos by rememberSaveable { mutableFloatStateOf(0f) }
 
@@ -143,6 +165,25 @@ internal fun MediaPlayerScreen(
 
     val handleKeys: (KeyEvent) -> Boolean = { ev ->
         if (ev.type != KeyEventType.KeyDown) false else when (ev.key) {
+            Key.DirectionUp -> if (!toolbarFocused) {
+                if (bottomFocused && lastBottomFocus != sliderFR) {
+                    runCatching { sliderFR.requestFocus() }
+                } else {
+                    showControls()
+                    toolbarSession = true
+                    toolbarRequested = true
+                }
+                true
+            } else false
+            Key.DirectionDown -> if (toolbarFocused || toolbarSession) {
+                toolbarRequested = false
+                toolbarSession = false
+                runCatching { lastBottomFocus.requestFocus() }
+                true
+            } else if (bottomFocused && lastBottomFocus == sliderFR) {
+                runCatching { lastButtonFocus.requestFocus() }
+                true
+            } else false
             Key.DirectionLeft -> if (!controlsFocused) {
                 showControls()
                 playerState.seekTo((playerState.sliderPos - 50f).coerceAtLeast(0f))
@@ -216,6 +257,8 @@ internal fun MediaPlayerScreen(
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Transparent)))
                     .statusBarsPadding()
+                    .onFocusChanged { toolbarFocused = it.hasFocus }
+                    .focusGroup()
             ) {
                 TopAppBar(
                     title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White) },
@@ -226,7 +269,7 @@ internal fun MediaPlayerScreen(
                         }
                     },
                     actions = {
-                        ViewerActionBar(uri = uri, onDeleted = onClose, iconTint = Color.White)
+                        ViewerActionBar(uri = uri, onDeleted = onClose, iconTint = Color.White, menuFocusRequester = toolbarFR)
                     }
                 )
             }
@@ -244,6 +287,8 @@ internal fun MediaPlayerScreen(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .onFocusChanged { bottomFocused = it.hasFocus }
+                    .focusGroup()
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -262,7 +307,9 @@ internal fun MediaPlayerScreen(
                             playerState.seekTo(playerState.sliderPos)
                         },
                         valueRange = 0f..1000f,
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                            .focusRequester(sliderFR)
+                            .onFocusChanged { if (it.isFocused) lastBottomFocus = sliderFR },
                         colors = SliderDefaults.colors(
                             thumbColor = colors.primary,
                             activeTrackColor = colors.primary,
@@ -274,12 +321,6 @@ internal fun MediaPlayerScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                val rewindFR = remember { FocusRequester() }
-                val playFR = remember { FocusRequester() }
-                val fwdFR = remember { FocusRequester() }
-                val volumeFR = remember { FocusRequester() }
-                val loopFR = remember { FocusRequester() }
-                val speedFR = remember { FocusRequester() }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -291,7 +332,7 @@ internal fun MediaPlayerScreen(
                             onClick = { playerState.seekTo((playerState.sliderPos - 50f).coerceAtLeast(0f)) },
                             modifier = Modifier
                                 .focusRequester(rewindFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = rewindFR; lastButtonFocus = rewindFR } }
                                 .focusProperties { right = playFR }
                         ) {
                             Icon(Icons.Outlined.FastRewind, "Rewind", tint = Color.White)
@@ -303,7 +344,7 @@ internal fun MediaPlayerScreen(
                             onClick = { if (playerState.isPlaying) playerState.pause() else playerState.play() },
                             modifier = Modifier
                                 .focusRequester(playFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = playFR; lastButtonFocus = playFR } }
                                 .focusProperties { left = rewindFR; right = fwdFR }
                         ) {
                             Icon(
@@ -318,7 +359,7 @@ internal fun MediaPlayerScreen(
                             onClick = { playerState.seekTo((playerState.sliderPos + 50f).coerceAtMost(1000f)) },
                             modifier = Modifier
                                 .focusRequester(fwdFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = fwdFR; lastButtonFocus = fwdFR } }
                                 .focusProperties { left = playFR; right = volumeFR }
                         ) {
                             Icon(Icons.Outlined.FastForward, "Forward", tint = Color.White)
@@ -330,7 +371,7 @@ internal fun MediaPlayerScreen(
                             onClick = { showVolumeDialog = true },
                             modifier = Modifier
                                 .focusRequester(volumeFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = volumeFR; lastButtonFocus = volumeFR } }
                                 .focusProperties { left = fwdFR; right = loopFR }
                         ) {
                             Icon(
@@ -350,7 +391,7 @@ internal fun MediaPlayerScreen(
                             onClick = { playerState.loop = !playerState.loop },
                             modifier = Modifier
                                 .focusRequester(loopFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = loopFR; lastButtonFocus = loopFR } }
                                 .focusProperties { left = volumeFR; right = speedFR }
                         ) {
                             Icon(
@@ -366,7 +407,7 @@ internal fun MediaPlayerScreen(
                             onClick = { showSpeedDialog = true },
                             modifier = Modifier
                                 .focusRequester(speedFR)
-                                .onFocusChanged { controlsFocused = it.hasFocus }
+                                .onFocusChanged { if (it.isFocused) { lastBottomFocus = speedFR; lastButtonFocus = speedFR } }
                                 .focusProperties { left = loopFR }
                         ) {
                             Text(
@@ -377,7 +418,7 @@ internal fun MediaPlayerScreen(
                         }
                     }
 
-                    LaunchedEffect(Unit) { playFR.requestFocus() }
+                    LaunchedEffect(Unit) { if (!toolbarSession) playFR.requestFocus() }
                 }
             }
         }
