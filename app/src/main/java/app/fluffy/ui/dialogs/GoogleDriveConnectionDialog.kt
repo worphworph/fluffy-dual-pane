@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -77,11 +80,13 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
     var busy by remember { mutableStateOf(false) }
+    val prefs = remember(context) { context.getSharedPreferences("drive_connection", android.content.Context.MODE_PRIVATE) }
+    var authorized by remember { mutableStateOf(prefs.getBoolean("granted", false)) }
     var page by remember { mutableStateOf<DriveProbePage?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val authError = stringResource(R.string.drive_authorization_failed)
     val readError = stringResource(R.string.drive_read_failed)
-    val cancelled = stringResource(R.string.drive_authorization_cancelled)
+    val notGranted = stringResource(R.string.drive_authorization_not_granted)
     val disconnected = stringResource(R.string.drive_disconnected)
     val revokeError = stringResource(R.string.drive_disconnect_failed)
     fun accept(result: AuthorizationResult) {
@@ -91,6 +96,8 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
             message = authError
             return
         }
+        authorized = true
+        prefs.edit().putBoolean("granted", true).apply()
         scope.launch {
             try {
                 page = readDriveRoot(token)
@@ -107,15 +114,21 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (!active) return@rememberLauncherForActivityResult
-        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+        val data = result.data
+        if (data == null) {
             busy = false
-            message = cancelled
+            message = notGranted
         } else {
             try {
-                accept(client.getAuthorizationResultFromIntent(result.data!!))
+                val authorization = client.getAuthorizationResultFromIntent(data)
+                if (result.resultCode == Activity.RESULT_OK) accept(authorization)
+                else { busy = false; message = notGranted }
             } catch (e: ApiException) {
                 busy = false
                 message = "$authError (${e.statusCode})"
+            } catch (_: Exception) {
+                busy = false
+                message = notGranted
             }
         }
     }
@@ -147,7 +160,11 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     fun disconnect() {
         busy = true
         client.revokeAccess(RevokeAccessRequest.builder().setScopes(scopes).build())
-            .addOnSuccessListener { if (active) { busy = false; page = null; message = disconnected } }
+            .addOnSuccessListener { if (active) {
+                authorized = false
+                prefs.edit().remove("granted").apply()
+                busy = false; page = null; message = disconnected
+            } }
             .addOnFailureListener { if (active) { busy = false; message = revokeError } }
     }
     AlertDialog(
@@ -168,14 +185,24 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
                         }
                     }
                 }
-                Button(onClick = { connect() }, enabled = available && !busy) {
-                    Text(stringResource(R.string.drive_connect))
-                }
-                OutlinedButton(onClick = { disconnect() }, enabled = available && !busy) {
-                    Text(stringResource(R.string.drive_disconnect))
-                }
+                DriveFocusButton(stringResource(R.string.drive_connect), available && !busy, ::connect)
+                DriveFocusButton(stringResource(R.string.drive_disconnect), available && !busy && authorized, ::disconnect)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.drive_close)) } }
+        confirmButton = { DriveFocusButton(stringResource(R.string.drive_close), !busy, onDismiss) }
     )
+}
+
+@Composable
+private fun DriveFocusButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+        border = BorderStroke(if (focused && enabled) 2.dp else 1.dp,
+            if (focused && enabled) colors.primary else colors.outline),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (focused && enabled) colors.surfaceVariant else Color.Transparent)
+    ) { Text(label) }
 }

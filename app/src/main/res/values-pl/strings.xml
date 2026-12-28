@@ -413,4 +413,5 @@
     <string name="drive_close">Zamknij</string>
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Połącz konto Google i sprawdź dostęp do Mojego dysku.</string>
+    <string name="drive_authorization_not_granted">Google nie przyznał dostępu do Dysku. Autoryzacja została odrzucona lub nie powiodła się.</string>
 </resources>

@@ -469,4 +469,5 @@
     <string name="drive_close">Close</string>
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
+    <string name="drive_authorization_not_granted">Google did not grant Drive access. Authorization was declined or could not be completed.</string>
 </resources>
