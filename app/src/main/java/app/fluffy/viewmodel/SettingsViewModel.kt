@@ -32,6 +32,7 @@ class SettingsViewModel(
     fun performAction(propertyName: String) = viewModelScope.launch {
         when (propertyName) {
             "supportDevelopment" -> _events.tryEmit(UiEvent.OpenUrl("https://github.com/sponsors/mlm-games"))
+            "googleDrive" -> _events.tryEmit(UiEvent.GoogleDrive)
             "forkProject" -> _events.tryEmit(UiEvent.OpenUrl("https://github.com/worphworph/fluffy-dual-pane"))
             "clearCache" -> {
                 val freed = withContext(Dispatchers.IO) { cacheManager.clearAll() }
@@ -42,6 +43,7 @@ class SettingsViewModel(
     }
 
     sealed class UiEvent {
+        data object GoogleDrive : UiEvent()
         data class Toast(val message: String) : UiEvent()
         data class OpenUrl(val url: String) : UiEvent()
         data class CacheCleared(val freedBytes: Long) : UiEvent()

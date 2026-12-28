@@ -398,4 +398,19 @@
     <string name="quick_remove_shortcut">Usuń skrót</string>
     <string name="quick_remove_bookmark">Usuń zakładkę</string>
     <string name="quick_move_tile">Przesuń</string>
+    <string name="drive_connection_title">Google Drive</string>
+    <string name="drive_probe_description">Połącz konto Google, aby sprawdzić dostęp do odczytu Mojego dysku.</string>
+    <string name="drive_services_unavailable">Usługi Google Play nie są dostępne na tym urządzeniu.</string>
+    <string name="drive_authorization_failed">Nie udało się autoryzować Google</string>
+    <string name="drive_authorization_cancelled">Anulowano autoryzację.</string>
+    <string name="drive_read_failed">Nie udało się odczytać Mojego dysku. Sprawdź połączenie i autoryzację aplikacji.</string>
+    <string name="drive_disconnected">Odłączono Google Drive.</string>
+    <string name="drive_disconnect_failed">Nie udało się odłączyć Google Drive.</string>
+    <string name="drive_root_loaded">Mój dysk: wczytano %1$d pozycji.</string>
+    <string name="drive_more_results">Dostępne są dalsze pozycje (pierwsze 100).</string>
+    <string name="drive_connect">Połącz</string>
+    <string name="drive_disconnect">Rozłącz</string>
+    <string name="drive_close">Zamknij</string>
+    <string name="setting_google_drive">Google Drive</string>
+    <string name="setting_google_drive_desc">Połącz konto Google i sprawdź dostęp do Mojego dysku.</string>
 </resources>

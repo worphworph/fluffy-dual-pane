@@ -35,6 +35,8 @@ private val settingsResources: Map<String, Int> = mapOf(
     FluffySettingsKeys.SETTING_SHOW_STORAGE_INFO to R.string.setting_show_storage_info,
     FluffySettingsKeys.SETTING_SHOW_THUMBNAILS to R.string.setting_show_thumbnails,
     FluffySettingsKeys.SETTING_SORT_REVERSE to R.string.setting_sort_reverse,
+    FluffySettingsKeys.SETTING_GOOGLE_DRIVE to R.string.setting_google_drive,
+    FluffySettingsKeys.SETTING_GOOGLE_DRIVE_DESCRIPTION to R.string.setting_google_drive_desc,
     FluffySettingsKeys.SETTING_FORK_PROJECT to R.string.setting_fork_project,
     FluffySettingsKeys.SETTING_FORK_PROJECT_DESCRIPTION to R.string.setting_fork_project_desc,
     FluffySettingsKeys.SETTING_SUPPORT_DEVELOPMENT to R.string.setting_support_development,

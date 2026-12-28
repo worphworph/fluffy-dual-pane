@@ -181,6 +181,9 @@ dependencies {
     implementation(libs.xz)
     implementation(libs.zstd.jni)
 
+    // Google Drive authorization (optional, only on explicit user action)
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
+
     // Remote protocols
     implementation(libs.jsch)
     implementation(libs.commons.net)

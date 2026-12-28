@@ -18,6 +18,15 @@ import app.fluffy.ui.util.PdfColorMode
 data class AppSettings(
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_GOOGLE_DRIVE,
+        descriptionKey = FluffySettingsKeys.SETTING_GOOGLE_DRIVE_DESCRIPTION,
+        category = General::class,
+        type = Button::class
+    )
+    @ActionHandler(GoogleDriveAction::class)
+    val googleDrive: Unit = Unit,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_DEFAULT_SORT,
         descriptionKey = FluffySettingsKeys.SETTING_DEFAULT_SORT_DESCRIPTION,
         category = General::class,
@@ -279,6 +288,10 @@ data class AppSettings(
 
 object SupportDevelopmentAction : SettingAction {
     override val id: String = "supportDevelopment"
+}
+
+object GoogleDriveAction : SettingAction {
+    override val id: String = "googleDrive"
 }
 
 object ForkProjectAction : SettingAction {

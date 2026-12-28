@@ -454,4 +454,19 @@
     <string name="quick_remove_shortcut">Remove shortcut</string>
     <string name="quick_remove_bookmark">Remove bookmark</string>
     <string name="quick_move_tile">Move</string>
+    <string name="drive_connection_title">Google Drive</string>
+    <string name="drive_probe_description">Connect your Google account to test read-only access to My Drive.</string>
+    <string name="drive_services_unavailable">Google Play services are unavailable on this device.</string>
+    <string name="drive_authorization_failed">Google authorization failed</string>
+    <string name="drive_authorization_cancelled">Authorization cancelled.</string>
+    <string name="drive_read_failed">Could not read My Drive. Check the connection and app authorization.</string>
+    <string name="drive_disconnected">Google Drive access revoked.</string>
+    <string name="drive_disconnect_failed">Could not disconnect Google Drive.</string>
+    <string name="drive_root_loaded">My Drive: %1$d items loaded.</string>
+    <string name="drive_more_results">More items are available (first 100 shown).</string>
+    <string name="drive_connect">Connect</string>
+    <string name="drive_disconnect">Disconnect</string>
+    <string name="drive_close">Close</string>
+    <string name="setting_google_drive">Google Drive</string>
+    <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
 </resources>

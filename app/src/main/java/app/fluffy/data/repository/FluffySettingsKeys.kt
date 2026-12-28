@@ -31,6 +31,8 @@ object FluffySettingsKeys {
     const val SETTING_SHOW_STORAGE_INFO = "fluffy.settings.setting_show_storage_info"
     const val SETTING_SHOW_THUMBNAILS = "fluffy.settings.setting_show_thumbnails"
     const val SETTING_SORT_REVERSE = "fluffy.settings.setting_sort_reverse"
+    const val SETTING_GOOGLE_DRIVE = "fluffy.settings.setting_google_drive"
+    const val SETTING_GOOGLE_DRIVE_DESCRIPTION = "fluffy.settings.setting_google_drive_desc"
     const val SETTING_FORK_PROJECT = "fluffy.settings.setting_fork_project"
     const val SETTING_FORK_PROJECT_DESCRIPTION = "fluffy.settings.setting_fork_project_desc"
     const val SETTING_SUPPORT_DEVELOPMENT = "fluffy.settings.setting_support_development"

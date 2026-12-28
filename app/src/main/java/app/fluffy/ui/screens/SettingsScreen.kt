@@ -49,6 +49,7 @@ fun SettingsScreen(vm: SettingsViewModel) {
     val stringProvider: StringResourceProvider = org.koin.compose.koinInject()
     val cacheManager: CacheManager = org.koin.compose.koinInject()
 
+    var showGoogleDrive by remember { mutableStateOf(false) }
     var cacheClearedSize by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -68,6 +69,7 @@ fun SettingsScreen(vm: SettingsViewModel) {
     LaunchedEffect(Unit) {
         vm.events.collect { event ->
             when (event) {
+                SettingsViewModel.UiEvent.GoogleDrive -> showGoogleDrive = true
                 is SettingsViewModel.UiEvent.OpenUrl -> {
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, event.url.toUri())
@@ -235,6 +237,10 @@ fun SettingsScreen(vm: SettingsViewModel) {
                 }
             }
         }
+    }
+
+    if (showGoogleDrive) {
+        app.fluffy.ui.dialogs.GoogleDriveConnectionDialog { showGoogleDrive = false }
     }
 
     if (showDropdown) {
