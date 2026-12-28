@@ -308,9 +308,11 @@ internal fun MediaPlayerScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.playback_loop)) },
-                                    leadingIcon = { Icon(Icons.Filled.Loop, contentDescription = null) },
-                                    trailingIcon = { if (playerState.loop) Icon(Icons.Filled.Check, contentDescription = null) },
-                                    onClick = { playerState.loop = !playerState.loop; closeMenu() }
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Loop, contentDescription = null,
+                                            tint = if (playerState.loop) colors.primary else LocalContentColor.current)
+                                    },
+                                    onClick = { playerState.loop = !playerState.loop }
                                 )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.volume)) },
@@ -470,18 +472,12 @@ private fun VolumeDialog(
     onVolumeChange: (Float) -> Unit
 ) {
     var volume by remember { mutableFloatStateOf(currentVolume) }
+    val sliderFocus = remember { FocusRequester() }
 
     FluffyDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.volume),
-        confirmButton = {
-            TextButton(onClick = { onVolumeChange(volume); onDismiss() }) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
+        confirmButton = {}
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -496,12 +492,33 @@ private fun VolumeDialog(
                 value = volume,
                 onValueChange = { volume = it },
                 valueRange = 0f..1f,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth()
+                    .focusRequester(sliderFocus)
+                    .onPreviewKeyEvent { ev ->
+                        when (ev.key) {
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                if (ev.type == KeyEventType.KeyUp) {
+                                    onVolumeChange(volume)
+                                    onDismiss()
+                                }
+                                true
+                            }
+                            Key.DirectionLeft, Key.DirectionRight -> {
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    val step = if (ev.key == Key.DirectionLeft) -0.05f else 0.05f
+                                    volume = (volume + step).coerceIn(0f, 1f)
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    },
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary
                 )
             )
         }
+        LaunchedEffect(Unit) { sliderFocus.requestFocus() }
     }
 }
