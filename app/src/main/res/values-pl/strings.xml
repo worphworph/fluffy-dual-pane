@@ -442,4 +442,7 @@
     <string name="drive_private_scan">Zeskanuj kod QR telefonem lub otwórz przeglądarkę i zatwierdź dostęp.</string>
     <string name="drive_private_browser">Otwórz przeglądarkę</string>
     <string name="drive_private_connected">Połączono. W systemowym wyborze folderu wybierz Google Drive (Fluffy). Wybrany folder możesz dodać do Szybkiego dostępu.</string>
+    <string name="quick_change_icon">Zmień ikonę</string>
+    <string name="shortcut_icon_cloud">Chmura</string>
+    <string name="shortcut_icon_sd">Karta SD</string>
 </resources>

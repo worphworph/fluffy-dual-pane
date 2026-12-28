@@ -498,4 +498,7 @@
     <string name="drive_private_scan">Scan the QR code on your phone, or open your browser and approve access.</string>
     <string name="drive_private_browser">Open browser</string>
     <string name="drive_private_connected">Connected. Open the system folder picker and select Google Drive (Fluffy). Add that folder to Quick access if desired.</string>
+    <string name="quick_change_icon">Change icon</string>
+    <string name="shortcut_icon_cloud">Cloud</string>
+    <string name="shortcut_icon_sd">SD card</string>
 </resources>
