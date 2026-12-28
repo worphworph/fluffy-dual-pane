@@ -41,3 +41,6 @@
 # JSch resolves channels, ciphers, key-exchange and key generators by class name
 -keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**
+
+# PDFium JNI classes (upstream keep rule).
+-keep class com.shockwave.** { *; }

@@ -250,6 +250,15 @@ data class AppSettings(
     val preferBuiltInViewers: Boolean = false,
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_PDFIUM_VIEWER,
+        descriptionKey = FluffySettingsKeys.SETTING_PDFIUM_VIEWER_DESCRIPTION,
+        category = General::class,
+        type = Toggle::class,
+        key = "use_pdfium_viewer"
+    )
+    val usePdfiumViewer: Boolean = false,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES,
         descriptionKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES_DESCRIPTION,
         category = System::class,

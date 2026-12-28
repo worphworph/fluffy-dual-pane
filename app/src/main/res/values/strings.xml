@@ -469,4 +469,11 @@
     <string name="drive_close">Close</string>
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
+    <string name="setting_pdfium_viewer">Alternative PDF reader (PDFium)</string>
+    <string name="setting_pdfium_viewer_desc">Use PDFium for PDF files, with text search and contents. The Android reader remains the default.</string>
+    <string name="pdf_find">Find text</string>
+    <string name="pdf_outline">Table of contents</string>
+    <string name="pdf_outline_empty">No table of contents</string>
+    <string name="pdf_find_empty">No matching pages</string>
+    <string name="pdf_find_page">Page %1$d</string>
 </resources>

@@ -113,6 +113,9 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
+    // Optional PDFium viewer; instantiated only when selected in Settings.
+    implementation("com.infomaniak.pdfview:android-pdfview:3.2.18")
+    implementation("com.infomaniak.pdfiumandroid:pdfiumandroid:1.9.12")
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
