@@ -1,0 +1,67 @@
+name: Neutral Foliate Android WebView smoke
+on:
+  push:
+    branches: [test-foliate-android]
+permissions:
+  contents: read
+jobs:
+  android-webview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: corretto
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Prepare synthetic EPUB and copy exact reader assets
+        run: |
+          mkdir -p test-fixtures/foliate-android/src/main/assets
+          cp -a app/src/main/assets/integrated-reader test-fixtures/foliate-android/src/main/assets/
+          python3 - <<'PY'
+          import runpy,pathlib
+          m=runpy.run_path("app/src/test/python/foliate_render_smoke.py")
+          pathlib.Path("test-fixtures/foliate-android/src/main/assets/neutral.epub").write_bytes(m["BOOK"])
+          PY
+      - name: Compile ONLY isolated neutral harness
+        run: ./gradlew -p test-fixtures/foliate-android :assembleDebug
+      - name: Start ephemeral Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || { echo "::error::GitHub runner has no KVM"; exit 1; }
+          sudo chmod 666 /dev/kvm
+          IMAGE='system-images;android-36;google_apis;x86_64'
+          sdkmanager --list_installed
+          sdkmanager --install "$IMAGE" 'emulator' 'platform-tools'
+          echo no | avdmanager create avd --force --name foliate-neutral --package "$IMAGE"
+          nohup emulator -avd foliate-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/foliate-emulator.log" 2>&1 &
+          timeout 180 adb wait-for-device
+          for i in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then break; fi
+            if [[ "$i" == 90 ]]; then tail -40 "$RUNNER_TEMP/foliate-emulator.log"; exit 1; fi
+            sleep 2
+          done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell wm size 1920x1080
+          adb shell wm density 320
+          adb shell dumpsys webviewupdate | grep 'Current WebView package' || true
+      - name: Install harness only on ephemeral emulator and verify physical paint/focus
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find test-fixtures/foliate-android/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          adb -s emulator-5554 install "$apk"
+          adb -s emulator-5554 shell am start -n test.foliate.smoke/.MainActivity
+          python3 test-fixtures/foliate-android/assert_paint.py
+      - name: Report neutral diagnostics
+        if: always()
+        run: |
+          adb -s emulator-5554 logcat -d -s FoliateSmoke:I AndroidRuntime:E || true
