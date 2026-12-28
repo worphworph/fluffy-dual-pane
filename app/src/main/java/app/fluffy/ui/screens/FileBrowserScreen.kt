@@ -575,7 +575,7 @@ fun FileBrowserScreen(
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
-                            IconButton(onClick = onShowQuickAccess, modifier = firstToolbarModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
+                            IconButton(onClick = { if (currentLocation is BrowseLocation.QuickAccess) showManageQuickAccess = true else onShowQuickAccess() }, modifier = firstToolbarModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(Icons.Default.Home, contentDescription = stringResource(R.string.home))
                             }
                         }
@@ -1218,7 +1218,6 @@ fun FileBrowserScreen(
                     items = state.quickAccessItems.filter { quickAccessKey(it) !in hiddenQuickKeys },
                     customBookmarks = customBookmarks,
                     pinnedBookmarks = customBookmarks.filter { quickBookmarkKey(it) in pinnedBookmarkKeys },
-                    onManageQuickAccess = { showManageQuickAccess = true },
                     onItemClick = onQuickAccessClick,
                     onBookmarkClick = onBookmarkClick,
                     onRemoveBookmark = ::removeQuickBookmark,
@@ -1941,7 +1940,6 @@ private fun QuickAccessView(
     items: List<QuickAccessItem>,
     customBookmarks: List<Bookmark>,
     pinnedBookmarks: List<Bookmark> = emptyList(),
-    onManageQuickAccess: () -> Unit = {},
     onItemClick: (QuickAccessItem) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
     onRemoveBookmark: (Bookmark) -> Unit,
@@ -1975,20 +1973,19 @@ private fun QuickAccessView(
         }
         var isEditMode by remember { mutableStateOf(false) }
         val hasBookmarks = customBookmarks.isNotEmpty()
+        val quickGridState = remember { LazyGridState() }
+        fun topTileModifier(key: Any): Modifier = Modifier.onPreviewKeyEvent { event ->
+            event.key == Key.DirectionUp && quickGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.row == 0
+        }
 
         LazyVerticalGrid(
+            state = quickGridState,
             columns = GridCells.Adaptive(minSize = 120.dp),
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.quick_access), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    IconButton(onClick = onManageQuickAccess) { Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.manage_quick_access)) }
-                }
-            }
             items(
                 uniqueItems,
                 key = { item ->
@@ -1997,11 +1994,11 @@ private fun QuickAccessView(
                         ?: item.name
                 }
             ) { item ->
-                QuickAccessCard(item = item, onClick = { if (item.enabled) onItemClick(item) })
+                QuickAccessCard(item = item, modifier = topTileModifier(quickAccessKey(item)), onClick = { if (item.enabled) onItemClick(item) })
             }
 
             items(pinnedBookmarks, key = { "pin_${it.path}_${it.access}" }) { bookmark ->
-                BookmarkCard(bookmark = bookmark, isEditMode = false, onClick = { onBookmarkClick(bookmark) })
+                BookmarkCard(bookmark = bookmark, isEditMode = false, modifier = topTileModifier("pin_${bookmark.path}_${bookmark.access}"), onClick = { onBookmarkClick(bookmark) })
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
@@ -2040,6 +2037,7 @@ private fun QuickAccessView(
                 BookmarkCard(
                     bookmark = bookmark,
                     isEditMode = isEditMode,
+                    modifier = topTileModifier("bm_${bookmark.path}_${bookmark.access}"),
                     onClick = {
                         if (isEditMode) onRemoveBookmark(bookmark) else onBookmarkClick(bookmark)
                     }
@@ -2169,10 +2167,10 @@ private fun StorageUsageBar(usedBytes: Long, totalBytes: Long) {
 }
 
 @Composable
-private fun QuickAccessCard(item: QuickAccessItem, onClick: () -> Unit) {
+private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(100.dp),
         colors = CardDefaults.cardColors(
@@ -2212,6 +2210,7 @@ private fun QuickAccessCard(item: QuickAccessItem, onClick: () -> Unit) {
 private fun BookmarkCard(
     bookmark: Bookmark,
     isEditMode: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Card(
