@@ -463,7 +463,7 @@
     <string name="drive_disconnected">Google Drive access revoked.</string>
     <string name="drive_disconnect_failed">Could not disconnect Google Drive.</string>
     <string name="drive_root_loaded">Authorized items: %1$d.</string>
-    <string name="drive_more_results">More items are available (first 100 shown).</string>
+    <string name="drive_more_results">Load more</string>
     <string name="drive_connect">Choose files</string>
     <string name="drive_disconnect">Disconnect</string>
     <string name="drive_close">Close</string>
@@ -490,4 +490,7 @@
     <string name="ebook_no_results">No matches found.</string>
     <string name="drive_file_saved">File saved.</string>
     <string name="drive_download_failed">Could not save the file. Reconnect or check the destination.</string>
+    <string name="drive_back">Back to previous folder</string>
+    <string name="drive_empty_folder">No authorized files in this folder. Select its files individually in Google Picker.</string>
+    <string name="drive_all_granted">All authorized items</string>
 </resources>

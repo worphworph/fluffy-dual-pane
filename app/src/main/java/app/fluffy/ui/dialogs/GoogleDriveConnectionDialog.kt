@@ -44,16 +44,20 @@ private data class DriveProbeEntry(val id: String, val name: String, val mime: S
     val downloadable: Boolean get() = !mime.startsWith("application/vnd.google-apps.")
     val folder: Boolean get() = mime == FOLDER_MIME
 }
-private data class DriveProbePage(val entries: List<DriveProbeEntry>, val more: Boolean)
+private data class DriveProbePage(val entries: List<DriveProbeEntry>, val nextPageToken: String? = null) {
+    val more: Boolean get() = nextPageToken != null
+}
 
 // Only explicitly granted files are visible through Google Picker.
 // No client secret, user credentials, or access tokens are persisted by Fluffy.
-private suspend fun readGrantedDriveFiles(token: String): DriveProbePage = withContext(Dispatchers.IO) {
+private suspend fun readGrantedDriveFiles(token: String, folderId: String? = null, nextPageToken: String? = null): DriveProbePage = withContext(Dispatchers.IO) {
+    require(folderId == null || folderId.matches(Regex("[A-Za-z0-9_-]+")))
     val url = Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
-        .appendQueryParameter("q", "trashed = false")
+        .appendQueryParameter("q", if (folderId == null) "trashed = false" else "'$folderId' in parents and trashed = false")
         .appendQueryParameter("fields", "nextPageToken,files(id,name,mimeType)")
         .appendQueryParameter("orderBy", "folder,name")
         .appendQueryParameter("pageSize", "100")
+        .apply { nextPageToken?.let { appendQueryParameter("pageToken", it) } }
         .build().toString()
     val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
@@ -69,8 +73,25 @@ private suspend fun readGrantedDriveFiles(token: String): DriveProbePage = withC
                     add(DriveProbeEntry(item.getString("id"), item.getString("name"), item.getString("mimeType")))
                 }
             }
-            DriveProbePage(entries, obj.optString("nextPageToken").isNotBlank())
+            DriveProbePage(entries, obj.optString("nextPageToken").takeIf { it.isNotBlank() })
         }
+}
+
+private suspend fun readPickedDriveFiles(token: String, ids: List<String>): DriveProbePage = withContext(Dispatchers.IO) {
+    val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+    val entries = ids.distinct().map { id ->
+        val url = Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
+            .appendPath(id).appendQueryParameter("fields", "id,name,mimeType").build().toString()
+        client.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").build())
+            .execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val item = JSONObject(response.body?.string() ?: throw IOException())
+                DriveProbeEntry(item.getString("id"), item.getString("name"), item.getString("mimeType"))
+            }
+    }
+    DriveProbePage(entries)
 }
 
 private suspend fun saveDriveFile(context: Context, token: String, entry: DriveProbeEntry, target: Uri) =
@@ -105,6 +126,8 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     val prefs = remember(context) { context.getSharedPreferences("drive_connection", android.content.Context.MODE_PRIVATE) }
     var authorized by remember { mutableStateOf(prefs.getBoolean("picker_granted", false)) }
     var page by remember { mutableStateOf<DriveProbePage?>(null) }
+    var folderId by remember { mutableStateOf<String?>(null) }
+    var folderHistory by remember { mutableStateOf<List<Pair<String?, DriveProbePage>>>(emptyList()) }
     var accessToken by remember { mutableStateOf<String?>(null) }
     var pendingDownload by remember { mutableStateOf<DriveProbeEntry?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -125,7 +148,11 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
         prefs.edit().putBoolean("picker_granted", true).apply()
         scope.launch {
             try {
-                page = readGrantedDriveFiles(token)
+                val pickedIds = result.tokenResponseParams?.getString("picked_file_ids").orEmpty()
+                    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                page = if (pickedIds.isNotEmpty()) readPickedDriveFiles(token, pickedIds) else readGrantedDriveFiles(token)
+                folderId = null
+                folderHistory = emptyList()
                 message = null
             } catch (e: CancellationException) {
                 throw e
@@ -197,9 +224,45 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
             message = downloadError
         }
     }
+    fun browse(id: String? = null, append: Boolean = false) {
+        val token = accessToken ?: return
+        val previous = page
+        val previousId = folderId
+        busy = true
+        message = null
+        scope.launch {
+            try {
+                val loaded = readGrantedDriveFiles(token, id, if (append) previous?.nextPageToken else null)
+                if (append && previous != null) {
+                    page = loaded.copy(entries = (previous.entries + loaded.entries).distinctBy { it.id })
+                } else {
+                    if (id != null && previous != null) folderHistory = folderHistory + (previousId to previous)
+                    else folderHistory = emptyList()
+                    folderId = id
+                    page = loaded
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = readError
+            } finally {
+                busy = false
+            }
+        }
+    }
+    fun backFolder() {
+        val previous = folderHistory.lastOrNull() ?: return
+        folderId = previous.first
+        page = previous.second
+        folderHistory = folderHistory.dropLast(1)
+        message = null
+    }
     fun connect() {
         busy = true
         page = null
+        accessToken = null
+        folderHistory = emptyList()
+        folderId = null
         message = null
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(scopes)
@@ -251,13 +314,17 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
                 message?.let { Text(it) }
                 page?.let { visible ->
                     Text(stringResource(R.string.drive_root_loaded, visible.entries.size))
-                    if (visible.more) Text(stringResource(R.string.drive_more_results))
+                    if (folderHistory.isNotEmpty()) DriveFocusButton(stringResource(R.string.drive_back), !busy, ::backFolder)
+                    if (folderId != null && visible.entries.isEmpty()) Text(stringResource(R.string.drive_empty_folder))
                     LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
                         items(visible.entries, key = { it.id }) { entry ->
-                            if (entry.downloadable) DriveFocusButton(entry.name, !busy && accessToken != null) { save(entry) }
-                            else Text((if (entry.folder) "📁 " else "• ") + entry.name)
+                            if (entry.folder) DriveFocusButton("📁 " + entry.name, !busy && accessToken != null) { browse(entry.id) }
+                            else if (entry.downloadable) DriveFocusButton(entry.name, !busy && accessToken != null) { save(entry) }
+                            else Text("• " + entry.name)
                         }
                     }
+                    if (visible.more) DriveFocusButton(stringResource(R.string.drive_more_results), !busy) { browse(folderId, append = true) }
+                    if (folderId == null) DriveFocusButton(stringResource(R.string.drive_all_granted), !busy) { browse() }
                 }
                 DriveFocusButton(stringResource(R.string.drive_connect), available && !busy, ::connect)
                 DriveFocusButton(stringResource(R.string.drive_disconnect), available && !busy && authorized, ::disconnect)

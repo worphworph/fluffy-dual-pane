@@ -407,12 +407,12 @@
     <string name="drive_disconnected">Odłączono Google Drive.</string>
     <string name="drive_disconnect_failed">Nie udało się odłączyć Google Drive.</string>
     <string name="drive_root_loaded">Udostępnione pozycje: %1$d.</string>
-    <string name="drive_more_results">Dostępne są dalsze pozycje (pierwsze 100).</string>
+    <string name="drive_more_results">Wczytaj więcej</string>
     <string name="drive_connect">Wybierz pliki</string>
     <string name="drive_disconnect">Rozłącz</string>
     <string name="drive_close">Zamknij</string>
     <string name="setting_google_drive">Google Drive</string>
-    <string name="setting_google_drive_desc">Wybierz i otwieraj udostępnione pliki z Dysku Google.</string>
+    <string name="setting_google_drive_desc">Wybieraj i zapisuj udostępnione pliki z Dysku Google.</string>
     <string name="drive_authorization_not_granted">Google nie przyznał dostępu do Dysku. Autoryzacja została odrzucona lub nie powiodła się.</string>
     <string name="setting_pdfium_viewer">Alternatywny czytnik PDF (PDFium)</string>
     <string name="setting_pdfium_viewer_desc">Używaj PDFium z wyszukiwaniem tekstu i spisem treści. Domyślny jest czytnik Androida.</string>
@@ -434,4 +434,7 @@
     <string name="ebook_no_results">Nie znaleziono wyników.</string>
     <string name="drive_file_saved">Plik zapisany.</string>
     <string name="drive_download_failed">Nie udało się zapisać pliku. Połącz ponownie lub sprawdź folder docelowy.</string>
+    <string name="drive_back">Wróć do poprzedniego folderu</string>
+    <string name="drive_empty_folder">Brak udostępnionych plików w tym folderze. Wybierz je osobno w Google Picker.</string>
+    <string name="drive_all_granted">Wszystkie udostępnione pozycje</string>
 </resources>
