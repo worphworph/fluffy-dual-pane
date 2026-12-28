@@ -7,8 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.border
 import android.content.Context
 import android.net.Uri
 import android.view.KeyEvent
@@ -313,14 +311,12 @@ fun FileListRow(
     val holdScope = rememberCoroutineScope()
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var longTriggered by remember { mutableStateOf(false) }
-    var rowFocused by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
     val selectedColor = if (paneRole == PaneRole.SOURCE && selected) colorScheme.secondaryContainer else Color.Transparent
     AnimatedListCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { rowFocused = it.hasFocus }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
@@ -358,7 +354,6 @@ fun FileListRow(
                 }
                 .then(if (isDual) Modifier
                     .background(selectedColor, RoundedCornerShape(8.dp))
-                    .border(if (rowFocused) 2.dp else 0.dp, if (rowFocused) colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
                     .semantics { this.selected = selected }
                 else Modifier)
                 .padding(12.dp),
