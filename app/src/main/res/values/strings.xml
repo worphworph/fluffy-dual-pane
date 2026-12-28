@@ -455,20 +455,20 @@
     <string name="quick_remove_bookmark">Remove bookmark</string>
     <string name="quick_move_tile">Move</string>
     <string name="drive_connection_title">Google Drive</string>
-    <string name="drive_probe_description">Connect your Google account to test read-only access to My Drive.</string>
+    <string name="drive_probe_description">Select files or folders with Google Picker. Select an authorized file here to save a local copy. Folder selection does not grant all descendants.</string>
     <string name="drive_services_unavailable">Google Play services are unavailable on this device.</string>
     <string name="drive_authorization_failed">Google authorization failed</string>
     <string name="drive_authorization_cancelled">Authorization cancelled.</string>
-    <string name="drive_read_failed">Could not read My Drive. Check the connection and app authorization.</string>
+    <string name="drive_read_failed">Could not read authorized files. Check the connection and app authorization.</string>
     <string name="drive_disconnected">Google Drive access revoked.</string>
     <string name="drive_disconnect_failed">Could not disconnect Google Drive.</string>
-    <string name="drive_root_loaded">My Drive: %1$d items loaded.</string>
+    <string name="drive_root_loaded">Authorized items: %1$d.</string>
     <string name="drive_more_results">More items are available (first 100 shown).</string>
-    <string name="drive_connect">Connect</string>
+    <string name="drive_connect">Choose files</string>
     <string name="drive_disconnect">Disconnect</string>
     <string name="drive_close">Close</string>
     <string name="setting_google_drive">Google Drive</string>
-    <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
+    <string name="setting_google_drive_desc">Choose and access explicitly authorized Drive files.</string>
     <string name="drive_authorization_not_granted">Google did not grant Drive access. Authorization was declined or could not be completed.</string>
     <string name="setting_pdfium_viewer">Alternative PDF reader (PDFium)</string>
     <string name="setting_pdfium_viewer_desc">Use PDFium for PDF files, with text search and contents. The Android reader remains the default.</string>
@@ -488,4 +488,6 @@
     <string name="ebook_larger">Text +</string>
     <string name="ebook_search">Search</string>
     <string name="ebook_no_results">No matches found.</string>
+    <string name="drive_file_saved">File saved.</string>
+    <string name="drive_download_failed">Could not save the file. Reconnect or check the destination.</string>
 </resources>

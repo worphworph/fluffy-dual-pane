@@ -2,6 +2,8 @@ package app.fluffy.ui.dialogs
 
 import android.app.Activity
 import android.net.Uri
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,16 +38,19 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+private const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 private const val FOLDER_MIME = "application/vnd.google-apps.folder"
-private data class DriveProbeEntry(val name: String, val folder: Boolean)
+private data class DriveProbeEntry(val id: String, val name: String, val mime: String) {
+    val downloadable: Boolean get() = !mime.startsWith("application/vnd.google-apps.")
+    val folder: Boolean get() = mime == FOLDER_MIME
+}
 private data class DriveProbePage(val entries: List<DriveProbeEntry>, val more: Boolean)
 
-// The initial read-only probe uses Google Play services' authorization cache.
+// Only explicitly granted files are visible through Google Picker.
 // No client secret, user credentials, or access tokens are persisted by Fluffy.
-private suspend fun readDriveRoot(token: String): DriveProbePage = withContext(Dispatchers.IO) {
+private suspend fun readGrantedDriveFiles(token: String): DriveProbePage = withContext(Dispatchers.IO) {
     val url = Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
-        .appendQueryParameter("q", "'root' in parents and trashed = false")
+        .appendQueryParameter("q", "trashed = false")
         .appendQueryParameter("fields", "nextPageToken,files(id,name,mimeType)")
         .appendQueryParameter("orderBy", "folder,name")
         .appendQueryParameter("pageSize", "100")
@@ -61,12 +66,29 @@ private suspend fun readDriveRoot(token: String): DriveProbePage = withContext(D
             val entries = buildList {
                 if (files != null) for (i in 0 until files.length()) {
                     val item = files.getJSONObject(i)
-                    add(DriveProbeEntry(item.getString("name"), item.optString("mimeType") == FOLDER_MIME))
+                    add(DriveProbeEntry(item.getString("id"), item.getString("name"), item.getString("mimeType")))
                 }
             }
             DriveProbePage(entries, obj.optString("nextPageToken").isNotBlank())
         }
 }
+
+private suspend fun saveDriveFile(context: Context, token: String, entry: DriveProbeEntry, target: Uri) =
+    withContext(Dispatchers.IO) {
+        val url = Uri.parse("https://www.googleapis.com/drive/v3/files").buildUpon()
+            .appendPath(entry.id).appendQueryParameter("alt", "media").build().toString()
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).build()
+        client.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").build())
+            .execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body ?: throw IOException()
+                context.contentResolver.openOutputStream(target, "w")?.use { output ->
+                    body.byteStream().use { input -> input.copyTo(output) }
+                } ?: throw IOException()
+            }
+    }
 
 @Composable
 fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
@@ -81,8 +103,10 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     DisposableEffect(Unit) { onDispose { active = false } }
     var busy by remember { mutableStateOf(false) }
     val prefs = remember(context) { context.getSharedPreferences("drive_connection", android.content.Context.MODE_PRIVATE) }
-    var authorized by remember { mutableStateOf(prefs.getBoolean("granted", false)) }
+    var authorized by remember { mutableStateOf(prefs.getBoolean("picker_granted", false)) }
     var page by remember { mutableStateOf<DriveProbePage?>(null) }
+    var accessToken by remember { mutableStateOf<String?>(null) }
+    var pendingDownload by remember { mutableStateOf<DriveProbeEntry?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val authError = stringResource(R.string.drive_authorization_failed)
     val readError = stringResource(R.string.drive_read_failed)
@@ -91,16 +115,17 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
     val revokeError = stringResource(R.string.drive_disconnect_failed)
     fun accept(result: AuthorizationResult) {
         val token = result.accessToken
-        if (token.isNullOrBlank() || DRIVE_SCOPE !in result.grantedScopes.orEmpty()) {
+        if (token.isNullOrBlank() || result.grantedScopes.orEmpty().toSet() != setOf(DRIVE_SCOPE)) {
             busy = false
             message = authError
             return
         }
         authorized = true
-        prefs.edit().putBoolean("granted", true).apply()
+        accessToken = token
+        prefs.edit().putBoolean("picker_granted", true).apply()
         scope.launch {
             try {
-                page = readDriveRoot(token)
+                page = readGrantedDriveFiles(token)
                 message = null
             } catch (e: CancellationException) {
                 throw e
@@ -132,11 +157,58 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
             }
         }
     }
+    val savedMessage = stringResource(R.string.drive_file_saved)
+    val downloadError = stringResource(R.string.drive_download_failed)
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val entry = pendingDownload
+        val token = accessToken
+        pendingDownload = null
+        val target = result.data?.data
+        if (!active || result.resultCode != Activity.RESULT_OK || target == null || entry == null || token == null) {
+            busy = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            try {
+                saveDriveFile(context, token, entry, target)
+                message = savedMessage
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = downloadError
+            } finally {
+                busy = false
+            }
+        }
+    }
+    fun save(entry: DriveProbeEntry) {
+        pendingDownload = entry
+        busy = true
+        message = null
+        try {
+            saveLauncher.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = entry.mime.ifBlank { "application/octet-stream" }
+                putExtra(Intent.EXTRA_TITLE, entry.name)
+            })
+        } catch (_: Exception) {
+            pendingDownload = null
+            busy = false
+            message = downloadError
+        }
+    }
     fun connect() {
         busy = true
         page = null
         message = null
-        val request = AuthorizationRequest.builder().setRequestedScopes(scopes).build()
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(scopes)
+            .setOptOutIncludingGrantedScopes(true)
+            .setPrompt(AuthorizationRequest.Prompt.CONSENT or AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_OAUTH_TRIGGER, "true")
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_MULTIPLE, "true")
+            .addResourceParameter(AuthorizationRequest.ResourceParameter.PICKER_ALLOW_FOLDER_SELECTION, "true")
+            .build()
         client.authorize(request)
             .addOnSuccessListener { result ->
                 if (active) {
@@ -162,7 +234,8 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
         client.revokeAccess(RevokeAccessRequest.builder().setScopes(scopes).build())
             .addOnSuccessListener { if (active) {
                 authorized = false
-                prefs.edit().remove("granted").apply()
+                accessToken = null
+                prefs.edit().remove("picker_granted").remove("granted").apply()
                 busy = false; page = null; message = disconnected
             } }
             .addOnFailureListener { if (active) { busy = false; message = revokeError } }
@@ -180,8 +253,9 @@ fun GoogleDriveConnectionDialog(onDismiss: () -> Unit) {
                     Text(stringResource(R.string.drive_root_loaded, visible.entries.size))
                     if (visible.more) Text(stringResource(R.string.drive_more_results))
                     LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
-                        items(visible.entries) { entry ->
-                            Text((if (entry.folder) "📁 " else "• ") + entry.name)
+                        items(visible.entries, key = { it.id }) { entry ->
+                            if (entry.downloadable) DriveFocusButton(entry.name, !busy && accessToken != null) { save(entry) }
+                            else Text((if (entry.folder) "📁 " else "• ") + entry.name)
                         }
                     }
                 }
