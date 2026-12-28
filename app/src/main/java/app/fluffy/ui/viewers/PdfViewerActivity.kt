@@ -394,6 +394,9 @@ private fun FullscreenPdfViewer(
     var viewportH by remember(uri) { mutableStateOf(fallbackH) }
 
     val viewerScope = rememberCoroutineScope()
+    val zoomPrefs = remember(context) { context.getSharedPreferences("pdf_zoom", Context.MODE_PRIVATE) }
+    var calibratedZoom by remember { mutableFloatStateOf(zoomPrefs.getFloat("preferred_scale", 2f).coerceIn(1.1f, 5f)) }
+    var zoomMode by remember(uri) { mutableStateOf(false) }
     var currentPageScale by remember { mutableFloatStateOf(1f) }
     var isNavigating by remember { mutableStateOf(false) }
 
@@ -574,11 +577,11 @@ private fun FullscreenPdfViewer(
                     val scope = rememberCoroutineScope()
                     val minScale = 1f
                     val maxScale = 5f
-                    val scaleAnim = remember(page) { Animatable(1f) }
+                    val scaleAnim = remember(page) { Animatable(if (zoomMode) calibratedZoom else 1f) }
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
                     var pageFitHeight by remember(page, vw, vh) { mutableFloatStateOf(vh.toFloat()) }
 
-                    LaunchedEffect(page, scaleAnim.value) {
+                    LaunchedEffect(page, pagerState.currentPage, scaleAnim.value) {
                         if (page == pagerState.currentPage) currentPageScale = scaleAnim.value
                     }
 
@@ -612,20 +615,28 @@ private fun FullscreenPdfViewer(
                         }
                     }
 
-                    LaunchedEffect(page) {
+                    LaunchedEffect(page, pagerState.currentPage) {
                         if (page == pagerState.currentPage) {
+                            val desired = if (zoomMode) calibratedZoom else 1f
+                            scaleAnim.snapTo(desired)
+                            offsetAnim.snapTo(if (zoomMode) Offset(0f, ((desired * pageFitHeight - vh) / 2f).coerceAtLeast(0f)) else Offset.Zero)
                             val panStepX = vw * 0.25f
                             val panStepY = vh * 0.25f
-                            zoomIn = { animateZoomTo((scaleAnim.value + 0.25f).coerceIn(minScale, maxScale)) }
+                            zoomIn = { zoomMode = true; animateZoomTo((scaleAnim.value + 0.25f).coerceIn(minScale, maxScale)) }
                             zoomOut = {
                                 val t = (scaleAnim.value - 0.25f).coerceIn(minScale, maxScale)
+                                zoomMode = t > 1.01f
                                 animateZoomTo(if (t == minScale) 1f else t)
                             }
                             toggleZoom = {
                                 val zoomingIn = scaleAnim.value <= 1.01f
-                                animateZoomTo(if (zoomingIn) 2f else 1f, anchorTop = zoomingIn)
+                                zoomMode = zoomingIn
+                                animateZoomTo(if (zoomingIn) calibratedZoom else 1f, anchorTop = zoomingIn)
                             }
-                            setCustomZoom = { target -> animateZoomTo(target.coerceIn(1f, 5f), anchorTop = scaleAnim.value <= 1.01f && target > 1f) }
+                            setCustomZoom = { target ->
+                                zoomMode = target > 1.01f
+                                animateZoomTo(target.coerceIn(1f, 5f), anchorTop = scaleAnim.value <= 1.01f && target > 1f)
+                            }
                             panLeft  = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panRight = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(-panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panUp    = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(0f, panStepY), scaleAnim.value), tween(120)) } }
@@ -682,6 +693,10 @@ private fun FullscreenPdfViewer(
         var openingRelease by remember { mutableStateOf(true) }
         fun applyZoom(value: Float) {
             zoomSliderScale = value.coerceIn(1f, 5f)
+            if (zoomSliderScale > 1.01f) {
+                calibratedZoom = zoomSliderScale
+                zoomPrefs.edit().putFloat("preferred_scale", calibratedZoom).apply()
+            }
             setCustomZoom?.invoke(zoomSliderScale)
         }
         Dialog(onDismissRequest = { showZoomControls = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
