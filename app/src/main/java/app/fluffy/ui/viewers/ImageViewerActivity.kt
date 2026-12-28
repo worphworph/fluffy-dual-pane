@@ -5,6 +5,18 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
+import kotlin.math.roundToInt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -239,6 +251,15 @@ fun FullscreenImageViewer(
     val targetH = heightPx.coerceIn(480, 1440)
 
     val viewerScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val zoomPrefs = remember(context) { context.getSharedPreferences("image_zoom", Context.MODE_PRIVATE) }
+    var calibratedZoom by remember { mutableFloatStateOf(zoomPrefs.getFloat("preferred_scale", 2f).coerceIn(1.1f, 5f)) }
+    var zoomMode by remember { mutableStateOf(false) }
+    var zoomTarget by remember { mutableFloatStateOf(1f) }
+    var editingPageNumber by remember { mutableStateOf(false) }
+    var okHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var okLongTriggered by remember { mutableStateOf(false) }
+    var setCustomZoom: ((Float) -> Unit)? by remember { mutableStateOf(null) }
     var currentPageScale by remember { mutableFloatStateOf(1f) }
     var isNavigating by remember { mutableStateOf(false) }
 
@@ -251,31 +272,112 @@ fun FullscreenImageViewer(
     var panUp: (() -> Unit)? by remember { mutableStateOf(null) }
     var panDown: (() -> Unit)? by remember { mutableStateOf(null) }
 
-    val contentFocus = remember { FocusRequester() }
-    val toolbarFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        contentFocus.requestFocus()
+    val counterFocus = remember { FocusRequester() }
+    val editorFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editingPageNumber) {
+        if (editingPageNumber) {
+            editorFocus.requestFocus()
+            keyboard?.show()
+        } else counterFocus.requestFocus()
     }
+    BackHandler(enabled = editingPageNumber) { editingPageNumber = false; keyboard?.hide() }
 
-    val displayIndex by remember { derivedStateOf { (pagerState.currentPage + 1).coerceIn(1, pages.size) } }
+    fun stepPage(delta: Int) {
+        val page = (pagerState.currentPage + delta).coerceIn(0, pages.lastIndex)
+        if (!isNavigating && page != pagerState.currentPage) {
+            isNavigating = true
+            viewerScope.launch {
+                try { pagerState.scrollToPage(page) } finally { isNavigating = false }
+            }
+        }
+    }
+    fun adjustZoom(delta: Float) {
+        val value = (((zoomTarget + delta) * 10f).roundToInt() / 10f).coerceIn(1f, 5f)
+        zoomTarget = value
+        if (value > 1.01f) {
+            calibratedZoom = value
+            zoomPrefs.edit().putFloat("preferred_scale", value).apply()
+        }
+        setCustomZoom?.invoke(value)
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            Box(modifier = Modifier.onPreviewKeyEvent { event ->
-                if (event.key == Key.DirectionDown) {
-                    if (event.type == KeyEventType.KeyUp) contentFocus.requestFocus()
-                    true
-                } else false
-            }) {
+            Box {
                 TopAppBar(
                     title = {
-                        EditablePageIndicator(
-                            currentPage = pagerState.currentPage,
-                            pageCount = pages.size,
-                            onNavigate = { viewerScope.launch { pagerState.scrollToPage(it) } },
-                            onEditingFinished = { contentFocus.requestFocus() }
-                        )
+                        if (editingPageNumber) {
+                            EditablePageIndicator(
+                                currentPage = pagerState.currentPage,
+                                pageCount = pages.size,
+                                modifier = Modifier.focusRequester(editorFocus),
+                                onNavigate = { viewerScope.launch { pagerState.scrollToPage(it) } },
+                                onEditingFinished = { editingPageNumber = false }
+                            )
+                        } else {
+                            var counterFocused by remember { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(8.dp)
+                            Row(
+                                modifier = Modifier
+                                    .focusRequester(counterFocus)
+                                    .onFocusChanged { counterFocused = it.isFocused }
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    }
+                                    .onPreviewKeyEvent { ev ->
+                                        val native = ev.nativeKeyEvent
+                                        val center = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                                            native.keyCode == KeyEvent.KEYCODE_ENTER || native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                                        if (center) {
+                                            if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                                                okHoldJob?.cancel()
+                                                okLongTriggered = false
+                                                okHoldJob = viewerScope.launch {
+                                                    kotlinx.coroutines.delay(450L)
+                                                    okLongTriggered = true
+                                                    editingPageNumber = true
+                                                }
+                                            } else if (ev.type == KeyEventType.KeyUp) {
+                                                okHoldJob?.cancel()
+                                                okHoldJob = null
+                                                if (!okLongTriggered && !native.isCanceled) {
+                                                    zoomTarget = if (zoomMode) 1f else calibratedZoom
+                                                    toggleZoom?.invoke()
+                                                }
+                                                okLongTriggered = false
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (ev.key) {
+                                            Key.Plus, Key.NumPadAdd, Key.Equals -> { adjustZoom(0.1f); true }
+                                            Key.Minus, Key.NumPadSubtract -> { adjustZoom(-0.1f); true }
+                                            Key.DirectionUp -> { if (zoomMode) panUp?.invoke() else stepPage(-1); true }
+                                            Key.DirectionDown -> { if (zoomMode) panDown?.invoke() else stepPage(1); true }
+                                            Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(); true } else false
+                                            Key.DirectionRight -> if (zoomMode) { panRight?.invoke(); true } else false
+                                            else -> false
+                                        }
+                                    }
+                                    .focusable(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = (pagerState.currentPage + 1).toString(),
+                                    modifier = Modifier
+                                        .background(if (counterFocused) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), shape)
+                                        .border(if (counterFocused) 2.dp else 1.dp, if (counterFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text("/ ${pages.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     },
                     navigationIcon = {
                         IconButton(onClick = onClose) {
@@ -283,11 +385,17 @@ fun FullscreenImageViewer(
                         }
                     },
                     actions = {
+                        IconButton(onClick = { adjustZoom(-0.1f) }) {
+                            Icon(Icons.Filled.Remove, contentDescription = "−")
+                        }
+                        Text("${(zoomTarget * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = { adjustZoom(0.1f) }) {
+                            Icon(Icons.Filled.Add, contentDescription = "+")
+                        }
                         val current = pages.getOrNull(pagerState.currentPage)?.let(Uri::parse)
                         if (current != null) {
                             ViewerActionBar(
                                 uri = current,
-                                menuFocusRequester = toolbarFocus,
                                 onDeleted = {
                                     val index = pagerState.currentPage
                                     pages = pages.filterIndexed { i, _ -> i != index }
@@ -303,97 +411,7 @@ fun FullscreenImageViewer(
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .focusRequester(contentFocus)
-                .focusable()
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = FocusRequester.Cancel
-                    left = FocusRequester.Cancel
-                    right = FocusRequester.Cancel
-                }
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-
-                    when (ev.key) {
-                        Key.Back, Key.Escape -> {
-                            onClose()
-                            true
-                        }
-                        // Zoom controls
-                        Key.Plus, Key.NumPadAdd, Key.Equals -> {
-                            zoomIn?.invoke()
-                            true
-                        }
-                        Key.Minus, Key.NumPadSubtract -> {
-                            zoomOut?.invoke()
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter -> {
-                            toggleZoom?.invoke()
-                            true
-                        }
-                        // Directional keys
-                        Key.DirectionLeft -> {
-                            if (currentPageScale <= 1.01f) {
-                                // Navigate pages at 1x
-                                if (!isNavigating && pagerState.currentPage > 0) {
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage - 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Pan when zoomed
-                                panLeft?.invoke()
-                            }
-                            true
-                        }
-                        Key.DirectionRight -> {
-                            if (currentPageScale <= 1.01f) {
-                                // Navigate pages at 1x
-                                if (!isNavigating && pagerState.currentPage < pages.lastIndex) {
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage + 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Pan when zoomed
-                                panRight?.invoke()
-                            }
-                            true
-                        }
-                        Key.DirectionUp -> {
-                            if (currentPageScale > 1.01f) {
-                                panUp?.invoke()
-                            } else toolbarFocus.requestFocus()
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            if (currentPageScale > 1.01f) {
-                                panDown?.invoke()
-                            }
-                            true
-                        }
-                        else -> {
-                            // Check for DPAD_CENTER
-                            val isDpadCenter = ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                            if (isDpadCenter) {
-                                toggleZoom?.invoke()
-                                true
-                            } else false
-                        }
-                    }
-                },
+                .padding(padding),
             contentAlignment = Alignment.Center
         ) {
             HorizontalPager(
@@ -411,10 +429,10 @@ fun FullscreenImageViewer(
 
                     val minScale = 1f
                     val maxScale = 5f
-                    val scaleAnim = remember(page) { Animatable(1f) }
+                    val scaleAnim = remember(page) { Animatable(if (zoomMode) calibratedZoom else 1f) }
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
 
-                    LaunchedEffect(page, scaleAnim.value) {
+                    LaunchedEffect(page, pagerState.currentPage, scaleAnim.value) {
                         if (page == pagerState.currentPage) {
                             currentPageScale = scaleAnim.value
                         }
@@ -453,59 +471,29 @@ fun FullscreenImageViewer(
                     }
 
                     // Register control functions for current page
-                    LaunchedEffect(page) {
+                    LaunchedEffect(page, pagerState.currentPage) {
                         if (page == pagerState.currentPage) {
+                            scaleAnim.snapTo(if (zoomMode) calibratedZoom else 1f)
+                            offsetAnim.snapTo(Offset.Zero)
                             val panStepX = viewportW * 0.25f
                             val panStepY = viewportH * 0.25f
 
-                            zoomIn = {
-                                val target = (scaleAnim.value + 0.25f).coerceIn(minScale, maxScale)
-                                animateZoomTo(target)
-                            }
-                            zoomOut = {
-                                val target = (scaleAnim.value - 0.25f).coerceIn(minScale, maxScale)
-                                animateZoomTo(if (target == minScale) 1f else target)
-                            }
                             toggleZoom = {
-                                animateZoomTo(if (scaleAnim.value > 1f) 1f else 2f)
+                                zoomMode = !zoomMode
+                                animateZoomTo(if (zoomMode) calibratedZoom else 1f)
+                            }
+                            setCustomZoom = { target ->
+                                zoomMode = target > 1.01f
+                                animateZoomTo(target.coerceIn(1f, 5f))
                             }
 
                             panLeft = {
-                                val scale = scaleAnim.value
-                                val offset = offsetAnim.value
-                                val new = clampOffset(offset + Offset(panStepX, 0f), scale)
-                                if (new == offset && offset.x >= -4f && maxBoundsX(scale) > 0f && !isNavigating && pagerState.currentPage > 0) {
-                                    // At edge, navigate
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage - 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                } else {
-                                    pageScope.launch { offsetAnim.animateTo(new, tween(120)) }
-                                }
+                                val new = clampOffset(offsetAnim.value + Offset(panStepX, 0f), scaleAnim.value)
+                                pageScope.launch { offsetAnim.animateTo(new, tween(120)) }
                             }
-
                             panRight = {
-                                val scale = scaleAnim.value
-                                val offset = offsetAnim.value
-                                val new = clampOffset(offset + Offset(-panStepX, 0f), scale)
-                                if (new == offset && (maxBoundsX(scale) - offset.x) <= 4f && maxBoundsX(scale) > 0f && !isNavigating && pagerState.currentPage < pages.lastIndex) {
-                                    // At edge, navigate
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage + 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                } else {
-                                    pageScope.launch { offsetAnim.animateTo(new, tween(120)) }
-                                }
+                                val new = clampOffset(offsetAnim.value + Offset(-panStepX, 0f), scaleAnim.value)
+                                pageScope.launch { offsetAnim.animateTo(new, tween(120)) }
                             }
 
                             panUp = {
@@ -536,6 +524,8 @@ fun FullscreenImageViewer(
                                             s < 2.75f -> 3f
                                             else -> 1f
                                         }
+                                        zoomTarget = next
+                                        zoomMode = next > 1.01f
                                         animateZoomTo(next, tap = pos)
                                     }
                                 )
@@ -554,7 +544,7 @@ fun FullscreenImageViewer(
                     ) {
                         val ctx = LocalContext.current
                         val req = ImageRequest.Builder(ctx)
-                            .data(images[page])
+                            .data(pages[page])
                             .size(targetW, targetH)
                             .crossfade(true)
                             .build()
