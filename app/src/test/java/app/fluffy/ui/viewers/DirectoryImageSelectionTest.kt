@@ -13,6 +13,20 @@ class DirectoryImageSelectionTest {
             assertEquals(1, selection.selectedIndex)
         }
     }
+    @Test fun respectsPrecomputedNameSizeDateTypeAndReverseOrdering() {
+        val a=DirectoryImageEntry("a.jpg",true)
+        val b=DirectoryImageEntry("b.png",true)
+        val c=DirectoryImageEntry("c.webp",true)
+        val folder=DirectoryImageEntry("folder",false)
+        // These orders represent the final visible list from each file manager sort.
+        val modes=listOf(listOf(a,b,c),listOf(c,a,b),listOf(b,c,a),listOf(a,c,b))
+        for (mode in modes) for (ordered in listOf(mode,mode.reversed())) {
+            val rows=listOf(folder)+ordered
+            val selection=DirectoryImageSelection.fromVisible(rows,b.uri)
+            assertEquals(ordered.map { it.uri },selection.uris)
+            assertEquals(ordered.indexOf(b),selection.selectedIndex)
+        }
+    }
     @Test fun panesUseIndependentVisibleSnapshots() {
         val left=listOf(DirectoryImageEntry("left2",true),DirectoryImageEntry("left1",true))
         val right=listOf(DirectoryImageEntry("right1",true),DirectoryImageEntry("right2",true))
