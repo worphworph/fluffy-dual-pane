@@ -560,7 +560,7 @@ fun FileBrowserScreen(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 onDismissRequest = { overflowMenuExpanded = false }
                             ) {
-                                if (selectionAllowed && currentLocation !is BrowseLocation.QuickAccess && totalItems > 0 && !pickFolderMode) {
+                                if (paneRole == PaneRole.SINGLE && selectionAllowed && currentLocation !is BrowseLocation.QuickAccess && totalItems > 0 && !pickFolderMode) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -1236,6 +1236,10 @@ fun FileBrowserScreen(
                 closeContext(); requestTopBar = true
             }))
             if (paneRole == PaneRole.SOURCE) {
+                if (!allSelected && totalItems > 0)
+                    add(Triple(Icons.Filled.Checklist, context.getString(R.string.select_all), { closeContext(); toggleSelectAll() }))
+                if (anySelected)
+                    add(Triple(Icons.Filled.Close, context.getString(R.string.deselect_all), { closeContext(); clearSelection() }))
                 add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.copy_to_other_pane), { closeContext(); onCopySelected(targets) }))
                 add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.move_to_other_pane), { closeContext(); onMoveSelected(targets); clearSelection() }))
                 add(Triple(Icons.Filled.FolderZip, context.getString(R.string.zip), { closeContext(false); showZipNameDialog = true }))
