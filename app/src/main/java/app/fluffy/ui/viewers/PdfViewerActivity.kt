@@ -157,7 +157,8 @@ private data class PdfViewportRequest(
     val width: Int,
     val height: Int,
     val zoom: Float,
-    val offset: Offset
+    val offset: Offset,
+    val wholePage: Boolean = false
 )
 
 private data class PdfViewportTile(val bitmap: Bitmap, val left: Int, val top: Int)
@@ -183,9 +184,8 @@ private class PdfDoc(
                     val fit = minOf(viewportW.toFloat() / page.width, viewportH.toFloat() / page.height)
                     val rawW = page.width * fit
                     val rawH = page.height * fit
-                    val shrink = minOf(1f, 2048f / maxOf(rawW, rawH))
-                    val targetW = (rawW * shrink).toInt().coerceIn(1, 2048)
-                    val targetH = (rawH * shrink).toInt().coerceIn(1, 2048)
+                    val targetW = ceil(rawW).toInt().coerceIn(1, viewportW)
+                    val targetH = ceil(rawH).toInt().coerceIn(1, viewportH)
                     val key = "$pageIndex@${targetW}x${targetH}"
                     cache.get(key)?.let { return@synchronized it }
                     val bmp = createBitmap(targetW, targetH)
@@ -216,10 +216,13 @@ private class PdfDoc(
                     val top = (request.height - page.height * scale) / 2f + request.offset.y
                     val padX = (request.width / 4).coerceAtMost(512)
                     val padY = (request.height / 4).coerceAtMost(512)
-                    val x0 = floor(left).toInt().coerceIn(-padX, request.width + padX)
-                    val y0 = floor(top).toInt().coerceIn(-padY, request.height + padY)
-                    val x1 = ceil(left + page.width * scale).toInt().coerceIn(-padX, request.width + padX)
-                    val y1 = ceil(top + page.height * scale).toInt().coerceIn(-padY, request.height + padY)
+                    val fullW = ceil(page.width * scale).toLong() + 2
+                    val fullH = ceil(page.height * scale).toLong() + 2
+                    val whole = request.wholePage && fullW * fullH <= 8_000_000L
+                    val x0 = if (whole) floor(left).toInt() else floor(left).toInt().coerceIn(-padX, request.width + padX)
+                    val y0 = if (whole) floor(top).toInt() else floor(top).toInt().coerceIn(-padY, request.height + padY)
+                    val x1 = if (whole) ceil(left + page.width * scale).toInt() else ceil(left + page.width * scale).toInt().coerceIn(-padX, request.width + padX)
+                    val y1 = if (whole) ceil(top + page.height * scale).toInt() else ceil(top + page.height * scale).toInt().coerceIn(-padY, request.height + padY)
                     if (x1 <= x0 || y1 <= y0) return@synchronized null
                     val bitmap = createBitmap(x1 - x0, y1 - y0)
                     try {
@@ -592,7 +595,7 @@ private fun FullscreenPdfViewer(
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
                 BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -611,6 +614,15 @@ private fun FullscreenPdfViewer(
                     val scaleAnim = remember(page) { Animatable(if (zoomMode) calibratedZoom else 1f) }
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
                     var pageFitHeight by remember(page, vw, vh) { mutableFloatStateOf(vh.toFloat()) }
+                    var pageFitWidth by remember(page, vw, vh) { mutableFloatStateOf(vw.toFloat()) }
+                    var knownAspect by remember(page, vw, vh) { mutableStateOf(false) }
+                    LaunchedEffect(page, pagerState.currentPage, calibratedZoom, zoomMode, knownAspect) {
+                        if (page != pagerState.currentPage) {
+                            val nextScale = if (zoomMode) calibratedZoom else 1f
+                            scaleAnim.snapTo(nextScale)
+                            offsetAnim.snapTo(if (zoomMode) Offset(0f, ((nextScale * pageFitHeight - vh) / 2f).coerceAtLeast(0f)) else Offset.Zero)
+                        }
+                    }
 
                     LaunchedEffect(page, pagerState.currentPage, scaleAnim.value) {
                         if (page == pagerState.currentPage) currentPageScale = scaleAnim.value
@@ -675,8 +687,14 @@ private fun FullscreenPdfViewer(
                         }
                     }
 
-                    val activeZoom = page == pagerState.currentPage && scaleAnim.value > 1.01f
-                    val visibleRequest = if (activeZoom && !scaleAnim.isRunning) {
+                    val zoomed = scaleAnim.value > 1.01f
+                    val fullPixels = (ceil(pageFitWidth * scaleAnim.value).toLong() + 4) *
+                        (ceil(pageFitHeight * scaleAnim.value).toLong() + 4)
+                    val current = page == pagerState.currentPage
+                    // Limit adjacent-page prefetch to modest bitmaps; avoid excessive RAM at high zoom.
+                    val wholePage = knownAspect && fullPixels <= (if (current) 8_000_000L else 3_000_000L)
+                    val activeZoom = zoomed && (current || wholePage)
+                    val visibleRequest = if (activeZoom && !scaleAnim.isRunning && knownAspect) {
                         // Snap render positions to a moderate grid so a continuous pan does
                         // not cancel the render on every animation frame.
                         val stepX = (vw / 8f).coerceAtLeast(1f)
@@ -685,7 +703,7 @@ private fun FullscreenPdfViewer(
                             (offsetAnim.value.x / stepX).roundToInt() * stepX,
                             (offsetAnim.value.y / stepY).roundToInt() * stepY
                         )
-                        PdfViewportRequest(page, vw, vh, scaleAnim.value, anchor)
+                        PdfViewportRequest(page, vw, vh, scaleAnim.value, if (wholePage) Offset.Zero else anchor, wholePage)
                     } else null
                     var sharpTile by remember(doc, page) { mutableStateOf<Pair<PdfViewportRequest, PdfViewportTile>?>(null) }
                     LaunchedEffect(doc, visibleRequest, activeZoom) {
@@ -728,6 +746,8 @@ private fun FullscreenPdfViewer(
                                 translationY = offsetAnim.value.y
                                 scaleX = scaleAnim.value
                                 scaleY = scaleAnim.value
+                                // Never magnify a low-resolution preview under a sharp render.
+                                alpha = if (scaleAnim.value > 1.01f) 0f else 1f
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -738,12 +758,16 @@ private fun FullscreenPdfViewer(
                             viewportH = vh,
                             colorMode = colorMode,
                             darkModeActive = pdfDarkMode,
-                            onPageAspect = { aspect -> pageFitHeight = minOf(vh.toFloat(), vw / aspect) },
+                            onPageAspect = { aspect ->
+                                pageFitHeight = minOf(vh.toFloat(), vw / aspect)
+                                pageFitWidth = minOf(vw.toFloat(), vh * aspect)
+                                knownAspect = true
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     val sharp = sharpTile?.takeIf { (request, _) ->
-                        activeZoom && request.pageIndex == page && request.width == vw && request.height == vh &&
+                        zoomed && request.pageIndex == page && request.width == vw && request.height == vh &&
                             request.zoom == scaleAnim.value
                     }
                     if (sharp != null) {
