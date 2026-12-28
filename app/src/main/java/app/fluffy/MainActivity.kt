@@ -1,5 +1,6 @@
 package app.fluffy
 
+import androidx.compose.runtime.DisposableEffect
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
@@ -484,6 +485,20 @@ class MainActivity : AppCompatActivity() {
                                     val rightBarEnd = remember { FocusRequester() }
                                     val renderPane: @Composable (FileBrowserViewModel, FileBrowserState, Uri?, Boolean, PaneRole, FocusRequester?, () -> Unit) -> Unit =
                                         { paneVM, paneState, targetDir, panelActive, paneRole, contentFocus, switchPane ->
+                                    DisposableEffect(paneVM, paneState.currentLocation, paneState.canAccessFileSystem) {
+                                        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                            when (event) {
+                                                androidx.lifecycle.Lifecycle.Event.ON_START -> paneVM.startObservingDirectory(paneState.currentLocation)
+                                                androidx.lifecycle.Lifecycle.Event.ON_STOP -> paneVM.stopObservingDirectory()
+                                                else -> Unit
+                                            }
+                                        }
+                                        lifecycle.addObserver(observer)
+                                        onDispose {
+                                            lifecycle.removeObserver(observer)
+                                            paneVM.stopObservingDirectory()
+                                        }
+                                    }
                                     FileBrowserScreen(
                                         state = paneState,
                                         backEnabled = panelActive,

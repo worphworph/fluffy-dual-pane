@@ -398,7 +398,7 @@ fun FileBrowserScreen(
         if (filterQuery.isEmpty()) null else filterQuery.lowercase()
     }
 
-    val fileRows: List<File> = remember(state.fileItems, visibleNames) {
+    val fileRows: List<File> = remember(state.fileItems, visibleNames, state.directoryContentRevision) {
         if (visibleNames == null) state.fileItems else state.fileItems.filter { it.name.lowercase().contains(visibleNames) }
     }
     val shellRows: List<ShellEntry> = remember(state.shellItems, visibleNames) {

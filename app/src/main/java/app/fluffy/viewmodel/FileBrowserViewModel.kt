@@ -52,6 +52,7 @@ data class QuickAccessItem(
 data class FileBrowserState(
     val currentLocation: BrowseLocation? = null,
     val initialRestorePending: Boolean = true,
+    val directoryContentRevision: Long = 0,
     val currentDir: Uri? = null,
     val currentFile: File? = null,
     val stack: List<BrowseLocation> = emptyList(),
@@ -749,6 +750,54 @@ class FileBrowserViewModel(
         }
     }
 
+
+    // Local filesystem changes are delivered by Android; no timers or polling.
+    private var directoryObserver: android.os.FileObserver? = null
+    private var observerGeneration = 0L
+    private var directoryRefreshJob: kotlinx.coroutines.Job? = null
+
+    @Suppress("DEPRECATION")
+    fun startObservingDirectory(location: BrowseLocation?) {
+        stopObservingDirectory()
+        val file = (location as? BrowseLocation.FileSystem)?.file ?: return
+        if (!fileSystemAccess.hasFullFileSystemAccess() || !file.isDirectory) return
+        val generation = observerGeneration
+        val mask = android.os.FileObserver.CREATE or android.os.FileObserver.DELETE or
+            android.os.FileObserver.MOVED_FROM or android.os.FileObserver.MOVED_TO or
+            android.os.FileObserver.CLOSE_WRITE or android.os.FileObserver.ATTRIB or
+            android.os.FileObserver.DELETE_SELF or android.os.FileObserver.MOVE_SELF
+        directoryObserver = object : android.os.FileObserver(file.absolutePath, mask) {
+            override fun onEvent(event: Int, path: String?) {
+                viewModelScope.launch {
+                    if (generation != observerGeneration || _state.value.currentLocation != location) return@launch
+                    directoryRefreshJob?.cancel()
+                    directoryRefreshJob = viewModelScope.launch {
+                        kotlinx.coroutines.delay(180L)
+                        val items = withContext(Dispatchers.IO) { loadFileSystemItems(file) }
+                        if (generation == observerGeneration && _state.value.currentLocation == location) {
+                            _state.update { current ->
+                                if (current.currentLocation != location) current
+                                else current.copy(fileItems = items, directoryContentRevision = current.directoryContentRevision + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }.also { runCatching { it.startWatching() } }
+    }
+
+    fun stopObservingDirectory() {
+        observerGeneration++
+        directoryRefreshJob?.cancel()
+        directoryRefreshJob = null
+        directoryObserver?.stopWatching()
+        directoryObserver = null
+    }
+
+    override fun onCleared() {
+        stopObservingDirectory()
+        super.onCleared()
+    }
 
     fun refresh() {
         viewModelScope.launch {
