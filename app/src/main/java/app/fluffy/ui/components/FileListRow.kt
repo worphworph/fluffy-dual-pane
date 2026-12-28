@@ -314,7 +314,7 @@ fun FileListRow(
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var longTriggered by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
-    val selectedColor = if (paneRole == PaneRole.SOURCE && selected) colorScheme.secondaryContainer else Color.Transparent
+    val selectedColor = if (paneRole == PaneRole.SOURCE && selected) colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent
     AnimatedListCard {
         Row(
             modifier = Modifier

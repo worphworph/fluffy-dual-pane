@@ -1361,8 +1361,9 @@ fun FileBrowserScreen(
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 0.dp
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Text(
@@ -1375,20 +1376,17 @@ fun FileBrowserScreen(
                     )
                     Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                         actions.forEachIndexed { index, (icon, label, action) ->
-                            var focused by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(36.dp)
                                     .then(if (index == 0) Modifier.focusRequester(contextFocus) else Modifier)
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .background(if (focused) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(6.dp))
                                     .clickable(onClick = action)
                                     .padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
