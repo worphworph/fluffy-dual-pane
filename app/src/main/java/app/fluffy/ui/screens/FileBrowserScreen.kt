@@ -409,13 +409,12 @@ fun FileBrowserScreen(
     val totalItems = if (isFiltering) visibleCount else totalCount
     val allSelected = (selected.size + selectedFiles.size) == totalItems && totalItems > 0
     // Do not let Android's spatial focus jump from a file row to either toolbar.
-    val toolbarFocusAllowed = paneRole == PaneRole.SINGLE || toolbarSessionOpen
+    val toolbarFocusAllowed = paneRole == PaneRole.SINGLE || (toolbarSessionOpen && backEnabled)
     val toolbarFocusModifier = Modifier.focusProperties { canFocus = toolbarFocusAllowed }
     val firstToolbarModifier = toolbarFocusModifier
         .then(if (toolbarFirstFocus != null) Modifier.focusRequester(toolbarFirstFocus) else Modifier)
         .onPreviewKeyEvent { event ->
             if (paneRole != PaneRole.SINGLE && event.key == Key.DirectionLeft) {
-                if (event.type == KeyEventType.KeyUp && paneRole == PaneRole.TARGET) onCrossToolbar()
                 true
             } else false
         }
@@ -423,7 +422,6 @@ fun FileBrowserScreen(
         .focusRequester(overflowFocus)
         .onPreviewKeyEvent { event ->
             if (paneRole != PaneRole.SINGLE && event.key == Key.DirectionRight) {
-                if (event.type == KeyEventType.KeyUp && paneRole == PaneRole.SOURCE) onCrossToolbar()
                 true
             } else false
         }
