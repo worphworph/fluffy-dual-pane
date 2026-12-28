@@ -1,5 +1,14 @@
 package app.fluffy.ui.viewers
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxWidth
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -391,6 +400,11 @@ private fun FullscreenPdfViewer(
     var zoomIn: (() -> Unit)? by remember { mutableStateOf(null) }
     var zoomOut: (() -> Unit)? by remember { mutableStateOf(null) }
     var toggleZoom: (() -> Unit)? by remember { mutableStateOf(null) }
+    var setCustomZoom: ((Float) -> Unit)? by remember { mutableStateOf(null) }
+    var showZoomControls by remember { mutableStateOf(false) }
+    var zoomSliderScale by remember { mutableFloatStateOf(1f) }
+    var okHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var okLongTriggered by remember { mutableStateOf(false) }
     var panLeft: (() -> Unit)? by remember { mutableStateOf(null) }
     var panRight: (() -> Unit)? by remember { mutableStateOf(null) }
     var panUp: (() -> Unit)? by remember { mutableStateOf(null) }
@@ -398,7 +412,7 @@ private fun FullscreenPdfViewer(
 
     val contentFocus = remember { FocusRequester() }
     val toolbarFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { contentFocus.requestFocus() }
+    LaunchedEffect(showZoomControls) { if (!showZoomControls) runCatching { contentFocus.requestFocus() } }
 
     val initialDarkMode = appIsDarkTheme(appSettings)
     var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
@@ -463,6 +477,27 @@ private fun FullscreenPdfViewer(
                 }
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .onPreviewKeyEvent { ev ->
+                    val native = ev.nativeKeyEvent
+                    val center = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        native.keyCode == KeyEvent.KEYCODE_ENTER || native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                    if (center) {
+                        if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                            okHoldJob?.cancel()
+                            okLongTriggered = false
+                            okHoldJob = viewerScope.launch {
+                                kotlinx.coroutines.delay(450L)
+                                okLongTriggered = true
+                                zoomSliderScale = currentPageScale.coerceIn(1f, 5f)
+                                showZoomControls = true
+                            }
+                        } else if (ev.type == KeyEventType.KeyUp) {
+                            okHoldJob?.cancel()
+                            okHoldJob = null
+                            if (!okLongTriggered && !native.isCanceled) toggleZoom?.invoke()
+                            okLongTriggered = false
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.Back, Key.Escape -> {
@@ -475,10 +510,6 @@ private fun FullscreenPdfViewer(
 
                         Key.Minus, Key.NumPadSubtract -> {
                             zoomOut?.invoke(); true
-                        }
-
-                        Key.Enter, Key.NumPadEnter -> {
-                            toggleZoom?.invoke(); true
                         }
 
                         Key.DirectionLeft -> {
@@ -522,12 +553,7 @@ private fun FullscreenPdfViewer(
                             if (currentPageScale > 1.01f) panDown?.invoke(); true
                         }
 
-                        else -> {
-                            val isCenter = ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-                            if (isCenter) {
-                                toggleZoom?.invoke(); true
-                            } else false
-                        }
+                        else -> false
                     }
                 },
             contentAlignment = Alignment.Center
@@ -599,6 +625,7 @@ private fun FullscreenPdfViewer(
                                 val zoomingIn = scaleAnim.value <= 1.01f
                                 animateZoomTo(if (zoomingIn) 2f else 1f, anchorTop = zoomingIn)
                             }
+                            setCustomZoom = { target -> animateZoomTo(target.coerceIn(1f, 5f), anchorTop = scaleAnim.value <= 1.01f && target > 1f) }
                             panLeft  = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panRight = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(-panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panUp    = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(0f, panStepY), scaleAnim.value), tween(120)) } }
@@ -648,6 +675,57 @@ private fun FullscreenPdfViewer(
                     }
                 }
             }
+        }
+    }
+    if (showZoomControls) {
+        val sliderFocus = remember { FocusRequester() }
+        var openingRelease by remember { mutableStateOf(true) }
+        fun applyZoom(value: Float) {
+            zoomSliderScale = value.coerceIn(1f, 5f)
+            setCustomZoom?.invoke(zoomSliderScale)
+        }
+        Dialog(onDismissRequest = { showZoomControls = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.width(300.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = AlertDialogDefaults.containerColor,
+                contentColor = AlertDialogDefaults.textContentColor
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.pdf_zoom_level, (zoomSliderScale * 100f).roundToInt()),
+                        style = MaterialTheme.typography.titleMedium)
+                    Slider(
+                        value = zoomSliderScale,
+                        onValueChange = { applyZoom(it) },
+                        valueRange = 1f..5f,
+                        steps = 39,
+                        modifier = Modifier.fillMaxWidth().focusRequester(sliderFocus).onPreviewKeyEvent { ev ->
+                            val key = ev.nativeKeyEvent
+                            val center = key.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                                key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                            when {
+                                center -> {
+                                    if (ev.type == KeyEventType.KeyDown && key.repeatCount == 0) openingRelease = false
+                                    if (ev.type == KeyEventType.KeyUp) {
+                                        if (!openingRelease) showZoomControls = false
+                                        openingRelease = false
+                                    }
+                                    true
+                                }
+                                ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight -> {
+                                    if (ev.type == KeyEventType.KeyDown) {
+                                        val step = if (ev.key == Key.DirectionLeft) -0.1f else 0.1f
+                                        applyZoom(((zoomSliderScale + step) * 10f).roundToInt() / 10f)
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                    )
+                }
+            }
+            LaunchedEffect(Unit) { runCatching { sliderFocus.requestFocus() } }
         }
     }
     }

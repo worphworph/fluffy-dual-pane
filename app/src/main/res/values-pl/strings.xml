@@ -391,4 +391,5 @@
     <string name="unpin_quick_access">Odepnij z Szybkiego dostępu</string>
     <string name="remove_bookmark_prompt">Usunąć zakładkę %1$s? Pliki nie zostaną usunięte.</string>
     <string name="exit_app">Wyjdź z aplikacji</string>
+    <string name="pdf_zoom_level">Powiększenie: %1$d%%</string>
 </resources>
