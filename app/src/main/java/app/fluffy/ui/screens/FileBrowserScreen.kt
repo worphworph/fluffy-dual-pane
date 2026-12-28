@@ -1113,8 +1113,9 @@ fun FileBrowserScreen(
         val contentFocusModifier = if (paneContentFocus != null) {
             Modifier.focusRequester(paneContentFocus).focusRestorer().focusGroup()
                 .onPreviewKeyEvent { event ->
-                    val switch = (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
-                        (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft)
+                    val switch = currentLocation !is BrowseLocation.QuickAccess &&
+                        ((paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
+                        (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft))
                     val key = event.nativeKeyEvent
                     val center = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
                         key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
@@ -1159,12 +1160,7 @@ fun FileBrowserScreen(
                     onRequestPermission = onRequestPermission,
                     onPickFolder = onPickRoot,
                     hasPermission = state.canAccessFileSystem,
-                    modifier = Modifier.padding(it).then(contentFocusModifier).onPreviewKeyEvent { event ->
-                        val switch = (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
-                            (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft)
-                        if (switch && event.type == KeyEventType.KeyUp) onSwitchPane()
-                        switch
-                    }
+                    modifier = Modifier.padding(it).then(contentFocusModifier)
                 )
             }
 
