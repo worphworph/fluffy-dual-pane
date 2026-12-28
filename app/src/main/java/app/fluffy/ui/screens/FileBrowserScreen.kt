@@ -1974,27 +1974,73 @@ private fun QuickAccessView(
         var isEditMode by remember { mutableStateOf(false) }
         val hasBookmarks = customBookmarks.isNotEmpty()
         val quickGridState = remember { LazyGridState() }
-        fun topTileModifier(key: Any): Modifier = Modifier.onPreviewKeyEvent { event ->
-            val layout = quickGridState.layoutInfo
-            val tiles = layout.visibleItemsInfo
-            val item = tiles.firstOrNull { it.key == key }
-            if (item == null) false else when (event.key) {
-                Key.DirectionUp -> item.row == 0
-                Key.DirectionDown -> tiles.maxOfOrNull { it.index } == layout.totalItemsCount - 1 &&
-                    tiles.none { it.row > item.row }
-                Key.DirectionLeft -> {
-                    val hasLeft = tiles.any { it.row == item.row && it.column < item.column }
-                    if (!hasLeft && paneRole == PaneRole.TARGET && event.type == KeyEventType.KeyUp) onSwitchPane()
-                    !hasLeft
+        val gridScope = rememberCoroutineScope()
+        var gridMoveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        val topKeys = uniqueItems.map(::quickAccessKey) + pinnedBookmarks.map { "pin_${it.path}_${it.access}" }
+        val bookmarkKeys = customBookmarks.map { "bm_${it.path}_${it.access}" }
+        val headerKey = "quick_bookmarks_header"
+        val allKeys = topKeys + headerKey + bookmarkKeys
+        val requesters = remember(allKeys) { allKeys.associateWith { FocusRequester() } }
+
+        fun focusTile(key: String) {
+            val requester = requesters[key] ?: return
+            val index = allKeys.indexOf(key)
+            if (index < 0 || gridMoveJob?.isActive == true) return
+            gridMoveJob = gridScope.launch {
+                if (quickGridState.layoutInfo.visibleItemsInfo.none { it.key == key }) {
+                    quickGridState.scrollToItem(index)
+                    androidx.compose.runtime.withFrameNanos { }
                 }
-                Key.DirectionRight -> {
-                    val hasRight = tiles.any { it.row == item.row && it.column > item.column }
-                    if (!hasRight && paneRole == PaneRole.SOURCE && event.type == KeyEventType.KeyUp) onSwitchPane()
-                    !hasRight
-                }
-                else -> false
+                runCatching { requester.requestFocus() }
             }
         }
+
+        fun topTileModifier(key: String): Modifier = Modifier
+            .focusRequester(requesters.getValue(key))
+            .onPreviewKeyEvent { event ->
+                val direction = event.key
+                if (direction != Key.DirectionLeft && direction != Key.DirectionRight &&
+                    direction != Key.DirectionUp && direction != Key.DirectionDown) return@onPreviewKeyEvent false
+                // Handle navigation ourselves to prevent spatial focus finding the opposite pane.
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
+                val inTop = key in topKeys
+                val group = if (inTop) topKeys else bookmarkKeys
+                val index = group.indexOf(key)
+                if (key == headerKey) {
+                    when (direction) {
+                        Key.DirectionUp -> topKeys.lastOrNull()?.let(::focusTile)
+                        Key.DirectionDown -> bookmarkKeys.getOrNull(minOf(columns - 1, bookmarkKeys.lastIndex))?.let(::focusTile)
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (index < 0) return@onPreviewKeyEvent true
+                val column = index % columns
+                val row = index / columns
+                when (direction) {
+                    Key.DirectionUp -> {
+                        if (row > 0) focusTile(group[index - columns])
+                        else if (!inTop) {
+                            if (hasBookmarks) focusTile(headerKey)
+                            else topKeys.lastOrNull()?.let(::focusTile)
+                        }
+                    }
+                    Key.DirectionDown -> {
+                        val nextRow = (row + 1) * columns
+                        if (nextRow < group.size) focusTile(group[minOf(nextRow + column, group.lastIndex)])
+                        else if (inTop && hasBookmarks) focusTile(headerKey)
+                    }
+                    Key.DirectionLeft -> {
+                        if (column > 0) focusTile(group[index - 1])
+                        else if (paneRole == PaneRole.TARGET && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                    }
+                    Key.DirectionRight -> {
+                        if (column < columns - 1 && index < group.lastIndex) focusTile(group[index + 1])
+                        else if (column == columns - 1 && paneRole == PaneRole.SOURCE && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                    }
+                }
+                true
+            }
 
         LazyVerticalGrid(
             state = quickGridState,
@@ -2018,7 +2064,7 @@ private fun QuickAccessView(
             items(pinnedBookmarks, key = { "pin_${it.path}_${it.access}" }) { bookmark ->
                 BookmarkCard(bookmark = bookmark, isEditMode = false, modifier = topTileModifier("pin_${bookmark.path}_${bookmark.access}"), onClick = { onBookmarkClick(bookmark) })
             }
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = headerKey, span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2040,7 +2086,7 @@ private fun QuickAccessView(
                             tooltip = { PlainTooltip { Text(editHint) } },
                             state = rememberTooltipState(),
                         ) {
-                            IconButton(onClick = { isEditMode = !isEditMode }) {
+                            IconButton(onClick = { isEditMode = !isEditMode }, modifier = topTileModifier(headerKey)) {
                                 Icon(
                                     if (isEditMode) Icons.Default.Check else Icons.Default.Edit,
                                     contentDescription = editHint,
