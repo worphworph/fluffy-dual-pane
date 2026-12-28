@@ -1449,13 +1449,13 @@ fun FileBrowserScreen(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
-                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                         actions.forEachIndexed { index, (icon, label, action) ->
                             val isDeleteAction = label == context.getString(R.string.delete)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(36.dp)
+                                    .height(28.dp)
                                     .then(if (index == 0) Modifier.focusRequester(contextFocus) else Modifier)
                                     .clickable(onClick = action)
                                     .padding(horizontal = 8.dp),
