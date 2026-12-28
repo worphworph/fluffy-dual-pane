@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -1428,9 +1429,9 @@ fun FileBrowserScreen(
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 0.dp
+                color = AlertDialogDefaults.containerColor,
+                contentColor = AlertDialogDefaults.textContentColor,
+                tonalElevation = AlertDialogDefaults.TonalElevation
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Text(
@@ -1439,6 +1440,7 @@ fun FileBrowserScreen(
                         else if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
                         else pluralStringResource(R.plurals.selected_count, targets.size, targets.size),
                         style = MaterialTheme.typography.titleMedium,
+                        color = AlertDialogDefaults.titleContentColor,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
@@ -1455,8 +1457,8 @@ fun FileBrowserScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(icon, contentDescription = null, tint = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                Text(label, style = MaterialTheme.typography.bodyMedium, color = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(icon, contentDescription = null, tint = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium, color = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
