@@ -1053,6 +1053,16 @@ fun FileBrowserScreen(
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
+                    blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
+                        isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
+                        isShellDir -> shellRows.firstOrNull()?.uri
+                        else -> docRows.firstOrNull()?.uri
+                    },
+                    blockDown = paneRole != PaneRole.SINGLE && model.uri == when {
+                        isFileSystemDir -> fileRows.lastOrNull()?.let(Uri::fromFile)
+                        isShellDir -> shellRows.lastOrNull()?.uri
+                        else -> docRows.lastOrNull()?.uri
+                    },
                     onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
                         {
                             contextTargets = if (paneRole == PaneRole.SOURCE && anySelected)

@@ -286,6 +286,8 @@ fun FileListRow(
     onSwitchPane: () -> Unit = {},
     onContextMenu: (() -> Unit)? = null,
     rowFocusRequester: FocusRequester? = null,
+    blockUp: Boolean = false,
+    blockDown: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val generation by DirectoryCounter.generation.collectAsState()
@@ -323,6 +325,7 @@ fun FileListRow(
                     val key = event.nativeKeyEvent
                     val center = key.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
                     when {
+                        (blockUp && event.key == Key.DirectionUp) || (blockDown && event.key == Key.DirectionDown) -> true
                         onContextMenu != null && center -> {
                             if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
                                 holdJob?.cancel()
@@ -368,6 +371,8 @@ fun FileListRow(
                     .semantics { role = Role.Button }
 .clickable { openItem() }
                     .focusProperties {
+                        if (blockUp) up = FocusRequester.Cancel
+                        if (blockDown) down = FocusRequester.Cancel
                         if (paneRole == PaneRole.SINGLE) {
                             right = if (model.isArchive && onExtractHere != null) rightFR else cbFR
                         }
