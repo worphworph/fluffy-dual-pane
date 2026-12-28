@@ -1,6 +1,10 @@
 package app.fluffy.ui.viewers
 
 import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Edit
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -69,10 +73,22 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
     val msgFailedOpen = stringResource(R.string.failed_to_open)
     var content by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val editFocus = remember { FocusRequester() }
+    val contentFocus = remember { FocusRequester() }
+    val editor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { revision++ }
+    fun editText() {
+        editor.launch(Intent(context, TextEditorActivity::class.java).apply {
+            data = uri
+            putExtra(TextEditorActivity.EXTRA_TITLE, title)
+        })
+    }
 
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(uri) {
+    LaunchedEffect(uri, revision) {
+        error = null
         val max = 2 * 1024 * 1024 // 2 MB guard
         runCatching {
             withContext(Dispatchers.IO) {
@@ -100,7 +116,18 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
         topBar = {
             TopAppBar(
                 title = { Text(title) },
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } }
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } },
+                actions = {
+                    TextButton(onClick = { editText() }, modifier = Modifier.focusRequester(editFocus).onPreviewKeyEvent { ev ->
+                        if (ev.key == Key.DirectionDown && ev.type == KeyEventType.KeyDown && content != null) {
+                            contentFocus.requestFocus(); true
+                        } else false
+                    }) {
+                        Icon(Icons.Filled.Edit, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.edit))
+                    }
+                }
             )
         }
     ) { pv ->
@@ -113,7 +140,7 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
             }
             else -> {
                 val scroll = rememberScrollState()
-                val focusRequester = remember { FocusRequester() }
+
 
                 val smallScrollAmount = 200
                 val largeScrollAmount = 800
@@ -121,6 +148,7 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
                 val keyHandler: (KeyEvent) -> Boolean = { ev ->
                     if (ev.type != KeyEventType.KeyDown) false
                     else when (ev.key) {
+                        Key.DirectionRight -> { editFocus.requestFocus(); true }
                         Key.DirectionDown -> {
                             coroutineScope.launch {
                                 scroll.animateScrollTo((scroll.value + smallScrollAmount).coerceAtMost(scroll.maxValue))
@@ -178,14 +206,14 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
                 }
 
                 LaunchedEffect(content) {
-                    focusRequester.requestFocus()
+                    contentFocus.requestFocus()
                 }
 
                 Box(
                     Modifier
                         .fillMaxSize()
                         .padding(pv)
-                        .focusRequester(focusRequester)
+                        .focusRequester(contentFocus)
                         .focusable()
                         .onPreviewKeyEvent(keyHandler)
                 ) {
