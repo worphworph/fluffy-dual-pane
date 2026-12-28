@@ -171,7 +171,8 @@ internal fun PdfiumViewer(
     val counterFocus = remember { FocusRequester() }
     val editorFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var pdfDarkMode by remember { mutableStateOf(appIsDarkTheme(appSettings)) }
+    val initialDarkMode = appIsDarkTheme(appSettings)
+    var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
     val colorMode = appSettings.pdfColorMode
     var findOpen by remember { mutableStateOf(false) }
     var outlineOpen by remember { mutableStateOf(false) }
