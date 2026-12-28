@@ -1,5 +1,7 @@
 package app.fluffy.ui.viewers
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
@@ -46,6 +48,7 @@ fun ViewerActionBar(
     onKeepColorsChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
     iconTint: Color = LocalContentColor.current,
+    menuFocusRequester: FocusRequester? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -63,7 +66,7 @@ fun ViewerActionBar(
     val deleteFailedMessage = stringResource(R.string.delete_failed)
 
     Box(modifier) {
-        IconButton(onClick = { menuOpen = true }) {
+        IconButton(onClick = { menuOpen = true }, modifier = if (menuFocusRequester != null) Modifier.focusRequester(menuFocusRequester) else Modifier) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more), tint = iconTint)
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

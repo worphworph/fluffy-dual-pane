@@ -252,6 +252,7 @@ fun FullscreenImageViewer(
     var panDown: (() -> Unit)? by remember { mutableStateOf(null) }
 
     val contentFocus = remember { FocusRequester() }
+    val toolbarFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         contentFocus.requestFocus()
     }
@@ -261,7 +262,12 @@ fun FullscreenImageViewer(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            Box(modifier = Modifier.focusable(false)) {
+            Box(modifier = Modifier.onPreviewKeyEvent { event ->
+                if (event.key == Key.DirectionDown) {
+                    if (event.type == KeyEventType.KeyUp) contentFocus.requestFocus()
+                    true
+                } else false
+            }) {
                 TopAppBar(
                     title = {
                         EditablePageIndicator(
@@ -281,6 +287,7 @@ fun FullscreenImageViewer(
                         if (current != null) {
                             ViewerActionBar(
                                 uri = current,
+                                menuFocusRequester = toolbarFocus,
                                 onDeleted = {
                                     val index = pagerState.currentPage
                                     pages = pages.filterIndexed { i, _ -> i != index }
@@ -368,7 +375,7 @@ fun FullscreenImageViewer(
                         Key.DirectionUp -> {
                             if (currentPageScale > 1.01f) {
                                 panUp?.invoke()
-                            }
+                            } else toolbarFocus.requestFocus()
                             true
                         }
                         Key.DirectionDown -> {

@@ -384,6 +384,9 @@ fun FileBrowserScreen(
 
     val totalItems = if (isFiltering) visibleCount else totalCount
     val allSelected = (selected.size + selectedFiles.size) == totalItems && totalItems > 0
+    // Do not let Android's spatial focus jump from a file row to either toolbar.
+    val toolbarFocusAllowed = paneRole == PaneRole.SINGLE || currentLocation is BrowseLocation.QuickAccess || totalItems == 0 || topBarReturnFocus != null
+    val toolbarFocusModifier = Modifier.focusProperties { canFocus = toolbarFocusAllowed }
 
     fun toggleSelectAll() {
         if (!selectionAllowed) return
@@ -495,11 +498,11 @@ fun FileBrowserScreen(
                     },
                     navigationIcon = {
                         if (canUp) {
-                            IconButton(onClick = onBack) {
+                            IconButton(onClick = onBack, modifier = toolbarFocusModifier) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
-                            IconButton(onClick = onShowQuickAccess) {
+                            IconButton(onClick = onShowQuickAccess, modifier = toolbarFocusModifier) {
                                 Icon(Icons.Default.Home, contentDescription = stringResource(R.string.home))
                             }
                         }
@@ -509,7 +512,7 @@ fun FileBrowserScreen(
                             // Create dropdown menu (New File / New Folder)
                             if (!pickFolderMode) {
                                 Box {
-                                    IconButton(onClick = { createMenuExpanded = true }) {
+                                    IconButton(onClick = { createMenuExpanded = true }, modifier = toolbarFocusModifier) {
                                         Icon(Icons.Default.CreateNewFolder, contentDescription = stringResource(R.string.create))
                                     }
                                     DropdownMenu(
@@ -545,7 +548,7 @@ fun FileBrowserScreen(
                                 }
                             }
                             if (totalCount > 0) {
-                                IconButton(onClick = { searchActive = true }) {
+                                IconButton(onClick = { searchActive = true }, modifier = toolbarFocusModifier) {
                                     Icon(Icons.Default.Search, contentDescription = stringResource(R.string.search))
                                 }
                             }
@@ -554,18 +557,18 @@ fun FileBrowserScreen(
                             currentLocation is BrowseLocation.QuickAccess &&
                             state.canAccessFileSystem
                         ) {
-                            IconButton(onClick = { showStorageInfoDialog = true }) {
+                            IconButton(onClick = { showStorageInfoDialog = true }, modifier = toolbarFocusModifier) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = stringResource(R.string.storage_info)
                                 )
                             }
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        IconButton(onClick = onOpenSettings, modifier = toolbarFocusModifier) {
                                 Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
                         }
                         Box {
-                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = Modifier.focusRequester(overflowFocus)) {
+                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = toolbarFocusModifier.focusRequester(overflowFocus)) {
                                 Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more))
                             }
                             DropdownMenu(
