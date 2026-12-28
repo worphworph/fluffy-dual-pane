@@ -190,8 +190,10 @@
     <string name="setting_prefer_builtin_viewers_desc">Otwieraj obrazy, audio/wideo, PDF i tekst w Fluffy zamiast w systemowym oknie.</string>
     <string name="setting_warn_shell_writes">Ostrzegaj przed zapisem o podwyższonych uprawnieniach</string>
     <string name="setting_warn_shell_writes_desc">Prosić o potwierdzenie przed zapisem lub usunięciem przez root albo Shizuku</string>
-    <string name="setting_support_development">Wesprzyj rozwój</string>
-    <string name="setting_support_development_desc">Jeśli ta aplikacja jest Ci przydatna, rozważ wsparcie jej dalszego rozwoju</string>
+    <string name="setting_fork_project">Projekt Fluffy Dual Pane</string>
+    <string name="setting_fork_project_desc">Kod źródłowy i rozwój niezależnego forka na licencji GPL</string>
+    <string name="setting_support_development">Wesprzyj oryginalne Fluffy</string>
+    <string name="setting_support_development_desc">Wesprzyj twórcę oryginalnego projektu Fluffy</string>
     <string name="category_general_settings">Ogólne</string>
     <string name="category_appearance_settings">Wygląd</string>
     <string name="category_archives">Archiwa</string>

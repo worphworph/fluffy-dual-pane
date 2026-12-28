@@ -214,10 +214,12 @@
     <string
         name="setting_warn_shell_writes_desc"
     >Show a confirmation before writing/deleting via root or Shizuku</string>
-    <string name="setting_support_development">Support Development</string>
+    <string name="setting_fork_project">Fluffy Dual Pane project</string>
+    <string name="setting_fork_project_desc">Source code and development of this independent GPL fork</string>
+    <string name="setting_support_development">Support original Fluffy</string>
     <string
         name="setting_support_development_desc"
-    >If you find this app useful, consider supporting its continued development</string>
+    >Support the original Fluffy developer</string>
     <string name="category_general_settings">General</string>
     <string name="category_appearance_settings">Appearance</string>
     <string name="category_archives">Archives</string>

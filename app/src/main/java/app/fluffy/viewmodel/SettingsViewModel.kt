@@ -32,6 +32,7 @@ class SettingsViewModel(
     fun performAction(propertyName: String) = viewModelScope.launch {
         when (propertyName) {
             "supportDevelopment" -> _events.tryEmit(UiEvent.OpenUrl("https://github.com/sponsors/mlm-games"))
+            "forkProject" -> _events.tryEmit(UiEvent.OpenUrl("https://github.com/worphworph/fluffy-dual-pane"))
             "clearCache" -> {
                 val freed = withContext(Dispatchers.IO) { cacheManager.clearAll() }
                 _events.tryEmit(UiEvent.CacheCleared(freed))

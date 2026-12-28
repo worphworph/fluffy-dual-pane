@@ -266,10 +266,23 @@ data class AppSettings(
     )
     @ActionHandler(SupportDevelopmentAction::class)
     val supportDevelopment: Unit = Unit,
+
+    @Setting(
+        titleKey = FluffySettingsKeys.SETTING_FORK_PROJECT,
+        descriptionKey = FluffySettingsKeys.SETTING_FORK_PROJECT_DESCRIPTION,
+        category = System::class,
+        type = Button::class
+    )
+    @ActionHandler(ForkProjectAction::class)
+    val forkProject: Unit = Unit,
 )
 
 object SupportDevelopmentAction : SettingAction {
     override val id: String = "supportDevelopment"
+}
+
+object ForkProjectAction : SettingAction {
+    override val id: String = "forkProject"
 }
 
 object ClearCacheAction : SettingAction {
