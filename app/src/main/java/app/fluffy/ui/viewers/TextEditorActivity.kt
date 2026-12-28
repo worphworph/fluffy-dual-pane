@@ -118,7 +118,7 @@ class TextEditorActivity : ComponentActivity(), KoinComponent {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TextEditorScreen(
+internal fun TextEditorScreen(
     uri: Uri,
     title: String,
     settings: AppSettings,
