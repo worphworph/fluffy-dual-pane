@@ -1,6 +1,11 @@
 package app.fluffy.ui.viewers
 
 import android.content.Context
+import android.view.KeyEvent as AndroidKeyEvent
+import android.view.InputDevice
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -219,6 +224,16 @@ internal fun TextEditorScreen(
 
     val focusRequester = remember { FocusRequester() }
     val backButtonFocusRequester = remember { FocusRequester() }
+    val menuFocusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var okHoldJob by remember { mutableStateOf<Job?>(null) }
+    var okLongTriggered by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { okHoldJob?.cancel() } }
+    fun isRemoteOk(ev: KeyEvent): Boolean {
+        val native = ev.nativeKeyEvent
+        return native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+            (native.keyCode == AndroidKeyEvent.KEYCODE_ENTER && native.isFromSource(InputDevice.SOURCE_DPAD))
+    }
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     LaunchedEffect(isLoading) {
@@ -226,7 +241,25 @@ internal fun TextEditorScreen(
     }
 
     val keyHandler: (KeyEvent) -> Boolean = { ev ->
-        if (ev.type != KeyEventType.KeyDown) false
+        if (isRemoteOk(ev)) {
+            val native = ev.nativeKeyEvent
+            if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                okHoldJob?.cancel()
+                okLongTriggered = false
+                okHoldJob = coroutineScope.launch {
+                    delay(450L)
+                    okLongTriggered = true
+                    keyboard?.hide()
+                    menuFocusRequester.requestFocus()
+                }
+            } else if (ev.type == KeyEventType.KeyUp) {
+                okHoldJob?.cancel()
+                okHoldJob = null
+                if (!okLongTriggered && !native.isCanceled) keyboard?.show()
+                okLongTriggered = false
+            }
+            true
+        } else if (ev.type != KeyEventType.KeyDown) false
         else when (ev.key) {
             Key.Back, Key.Escape -> {
                 if (hasChanges) showUnsavedDialog = true else onClose()
@@ -369,8 +402,24 @@ internal fun TextEditorScreen(
     }
 
     Scaffold(
+        modifier = Modifier.onPreviewKeyEvent { ev ->
+            if (okLongTriggered && isRemoteOk(ev)) {
+                if (ev.type == KeyEventType.KeyUp) {
+                    okHoldJob?.cancel()
+                    okHoldJob = null
+                    okLongTriggered = false
+                }
+                true
+            } else false
+        },
         topBar = {
             TopAppBar(
+                modifier = Modifier.onPreviewKeyEvent { ev ->
+                    if (ev.key == Key.DirectionDown && !isLoading && error == null) {
+                        if (ev.type == KeyEventType.KeyDown) focusRequester.requestFocus()
+                        true
+                    } else false
+                },
                 title = {
                     Column {
                         Text(
@@ -416,7 +465,7 @@ internal fun TextEditorScreen(
                         )
                     }
                     Box {
-                        IconButton(onClick = { showMenu = true }) {
+                        IconButton(onClick = { showMenu = true }, modifier = Modifier.focusRequester(menuFocusRequester)) {
                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
                         }
                         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
