@@ -261,8 +261,9 @@ internal fun ShortcutIconDialog(
 }
 
 @Composable
-private fun ShortcutIconColorDialog(
+internal fun ShortcutIconColorDialog(
     iconId: String, selectedColorId: String?, recent: List<String>,
+    backgroundMode: Boolean = false, automaticColor: Color? = null,
     onChoose: (String?, Boolean) -> Unit, onDismiss: () -> Unit
 ) {
     val polish=pickerPolish()
@@ -273,7 +274,7 @@ private fun ShortcutIconColorDialog(
         Surface(modifier=Modifier.widthIn(max=630.dp).fillMaxWidth(0.94f),shape=RoundedCornerShape(12.dp),
             color=AlertDialogDefaults.containerColor,contentColor=AlertDialogDefaults.textContentColor,
             tonalElevation=AlertDialogDefaults.TonalElevation) {
-            if(custom) ShortcutCustomColorEditor(iconId,selectedColorId,onApply={ onChoose(it,true) },onBack={custom=false})
+            if(custom) ShortcutCustomColorEditor(iconId,selectedColorId,backgroundMode,automaticColor,onApply={ onChoose(it,true) },onBack={custom=false})
             else {
                 val columns=5
                 val state=rememberLazyGridState()
@@ -295,14 +296,15 @@ private fun ShortcutIconColorDialog(
                     else {withFrameNanos{};runCatching{customRequest.requestFocus()}}
                 }
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text(if(polish)"Kolory motywu" else "Theme colors",style=MaterialTheme.typography.titleMedium)
+                    Text(if(backgroundMode) {if(polish)"Kolor tła" else "Background color"} else if(polish)"Kolory motywu" else "Theme colors",style=MaterialTheme.typography.titleMedium)
                     Text(if(polish)"Podgląd na tle kafelka szybkiego dostępu" else "Preview on the Quick Access tile background",
                         style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
                     LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.fillMaxWidth().height(280.dp),
                         horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(palette,key={_,item->item.id ?: "auto"}) { index,item ->
                             var focused by remember { mutableStateOf(false) }
-                            val tint=shortcutIconTint(item.id,scheme)
+                            val previewBg=if(backgroundMode) shortcutBackgroundColor(item.id) ?: automaticColor ?: scheme.surfaceContainerHighest else scheme.surfaceContainerHighest
+                            val tint=if(backgroundMode) quickContrastText(previewBg) else shortcutIconTint(item.id,scheme)
                             Card(onClick={onChoose(item.id,item.recent)},modifier=Modifier.height(82.dp).focusRequester(requests[index])
                                 .onFocusChanged{focused=it.isFocused}.onPreviewKeyEvent{event->
                                     val dir=direction(event.key) ?: return@onPreviewKeyEvent false
@@ -314,7 +316,7 @@ private fun ShortcutIconColorDialog(
                                     true
                                 },colors=CardDefaults.cardColors(containerColor=if(focused)scheme.primaryContainer else scheme.surfaceContainerHighest)){
                                 Column(Modifier.fillMaxSize().padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                                    Surface(color=scheme.surfaceContainerHighest,shape=RoundedCornerShape(6.dp)){
+                                    Surface(color=previewBg,shape=RoundedCornerShape(6.dp)){
                                         Box(Modifier.size(32.dp),contentAlignment=Alignment.Center){Icon(shortcutIconVector(iconId),null,tint=tint,modifier=Modifier.size(24.dp))}
                                     }
                                     Text(item.label,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -334,17 +336,17 @@ private fun ShortcutIconColorDialog(
 }
 
 @Composable
-private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, onApply:(String)->Unit, onBack:()->Unit){
+private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, backgroundMode:Boolean, automaticColor:Color?, onApply:(String)->Unit, onBack:()->Unit){
     val polish=pickerPolish()
     val scheme=MaterialTheme.colorScheme
     val keyboard=LocalSoftwareKeyboardController.current
-    val initial=selectedColorId ?: shortcutColorHex(scheme.primary)
+    val initial=selectedColorId ?: shortcutColorHex(if(backgroundMode) automaticColor ?: scheme.surfaceContainerHighest else scheme.primary)
     var hex by remember { mutableStateOf(initial) }
     var lastValid by remember { mutableStateOf(initial) }
     val parsed=ShortcutIconColorIds.input(hex)
     val rgb=ShortcutIconColorIds.rgb(parsed ?: lastValid) ?: listOf(0,0,0)
-    val tint=shortcutIconTint(parsed ?: lastValid,scheme)
-    val bg=scheme.surfaceContainerHighest
+    val bg=if(backgroundMode) shortcutBackgroundColor(parsed ?: lastValid) ?: scheme.surfaceContainerHighest else scheme.surfaceContainerHighest
+    val tint=if(backgroundMode) quickContrastText(bg) else shortcutIconTint(parsed ?: lastValid,scheme)
     val contrast=(maxOf(tint.luminance(),bg.luminance())+.05f)/(minOf(tint.luminance(),bg.luminance())+.05f)
     val hueFocus=remember{FocusRequester()}
     val channelFocus=remember{List(3){FocusRequester()}}

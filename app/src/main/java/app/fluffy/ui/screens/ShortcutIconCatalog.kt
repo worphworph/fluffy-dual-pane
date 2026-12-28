@@ -20,7 +20,7 @@ internal object ShortcutIconIds {
         else -> DEFAULT
     }
     fun update(old: Map<String, String>, key: String, icon: String?): Map<String, String> =
-        if (icon == null || normalize(icon) == DEFAULT) old - key else old + (key to normalize(icon))
+        if (icon == null || (normalize(icon) == DEFAULT && !(key.startsWith("system:") && icon == DEFAULT))) old - key else old + (key to normalize(icon))
 }
 
 internal const val SHORTCUT_ICONS_PREF = "shortcut_icons_v1"
@@ -30,7 +30,7 @@ internal fun readShortcutIcons(prefs: SharedPreferences): Map<String, String> =
         val json = JSONObject(prefs.getString(SHORTCUT_ICONS_PREF, "{}") ?: "{}")
         json.keys().asSequence().mapNotNull { key ->
             val icon = ShortcutIconIds.normalize(json.optString(key))
-            if (icon == ShortcutIconIds.DEFAULT) null else key to icon
+            if (icon == ShortcutIconIds.DEFAULT && !(key.startsWith("system:") && json.optString(key) == ShortcutIconIds.DEFAULT)) null else key to icon
         }.toMap()
     }.getOrDefault(emptyMap())
 

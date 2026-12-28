@@ -515,4 +515,6 @@
     <string name="reader_startup_engine_error">The reader did not start in time.</string>
     <string name="reader_startup_book_error">The book could not be opened.</string>
     <string name="reader_startup_page_error">The first page could not be displayed.</string>
+    <string name="quick_change_background">Background color</string>
+    <string name="quick_reset_appearance">Reset appearance</string>
 </resources>

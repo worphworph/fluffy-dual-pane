@@ -459,4 +459,6 @@
     <string name="reader_startup_engine_error">Czytnik nie uruchomił się w wyznaczonym czasie.</string>
     <string name="reader_startup_book_error">Nie udało się wczytać książki.</string>
     <string name="reader_startup_page_error">Nie udało się wyświetlić pierwszej strony.</string>
+    <string name="quick_change_background">Kolor tła</string>
+    <string name="quick_reset_appearance">Przywróć wygląd</string>
 </resources>

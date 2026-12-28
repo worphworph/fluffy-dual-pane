@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -135,4 +136,22 @@ internal fun shortcutThemePalette(scheme: ColorScheme, polish: Boolean, recent: 
     return listOf(ShortcutThemeColor(null,if(polish)"Automatyczny" else "Automatic")) +
         validRecent.map { hex -> ShortcutThemeColor(hex,(if(polish)"Ostatni" else "Recent") + (grouped[hex]?.joinToString(" / ")?.let { " · $it" } ?: ""),true) } +
         grouped.filterKeys { it !in validRecent }.map { (hex,labels) -> ShortcutThemeColor(hex,labels.joinToString(" / ")) }
+}
+
+internal const val QUICK_BACKGROUND_COLORS_PREF = "quick_background_colors_v1"
+internal fun readQuickBackgroundColors(prefs: SharedPreferences): Map<String,String> = runCatching {
+    val json = JSONObject(prefs.getString(QUICK_BACKGROUND_COLORS_PREF, "{}") ?: "{}")
+    json.keys().asSequence().mapNotNull { key -> ShortcutIconColorIds.normalize(json.optString(key))?.let { key to it } }.toMap()
+}.getOrDefault(emptyMap())
+internal fun shortcutBackgroundColor(id: String?): Color? =
+    ShortcutIconColorIds.normalize(id)?.let { Color(0xFF000000L or it.substring(1).toLong(16)) }
+/** Choose the higher WCAG contrast for arbitrary user-selected backgrounds. */
+internal fun quickContrastText(background: Color): Color =
+    if ((background.luminance() + .05f) / .05f >= 1.05f / (background.luminance() + .05f)) Color.Black else Color.White
+
+internal fun quickAutomaticIcon(default: Color, background: Color?): Color {
+    if (background == null) return default
+    val ratio = (maxOf(default.luminance(), background.luminance()) + .05f) /
+        (minOf(default.luminance(), background.luminance()) + .05f)
+    return if (ratio >= 3f) default else quickContrastText(background)
 }

@@ -262,6 +262,9 @@ fun FileBrowserScreen(
     directTransfer: Boolean = false,
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
+    onQuickCross: (QuickPaneCross) -> Unit = { onSwitchPane() },
+    incomingQuickCross: QuickPaneCross? = null,
+    onQuickCrossConsumed: () -> Unit = {},
     paneContentFocus: FocusRequester? = null,
     toolbarSessionOpen: Boolean = false,
     onToolbarSessionChanged: (Boolean) -> Unit = {},
@@ -285,7 +288,9 @@ fun FileBrowserScreen(
     var shortcutIcons by remember { mutableStateOf(readShortcutIcons(quickPrefs)) }
     var shortcutIconColors by remember { mutableStateOf(readShortcutIconColors(quickPrefs)) }
     var shortcutRecentColors by remember { mutableStateOf(readShortcutRecentColors(quickPrefs)) }
-    var shortcutIconTarget by remember { mutableStateOf<Bookmark?>(null) }
+    var shortcutIconTarget by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var shortcutBackgroundTarget by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var shortcutBackgrounds by remember { mutableStateOf(readQuickBackgroundColors(quickPrefs)) }
     var migratedQuickKeys by remember { mutableStateOf(quickPrefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()) }
     var shortcutOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "shortcut_order")) }
     var bookmarkOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "bookmark_order")) }
@@ -300,6 +305,7 @@ fun FileBrowserScreen(
             if (key == "shortcuts_v2") quickShortcuts = readQuickShortcuts(prefs)
             if (key == SHORTCUT_ICONS_PREF) shortcutIcons = readShortcutIcons(prefs)
             if (key == SHORTCUT_ICON_COLORS_PREF) shortcutIconColors = readShortcutIconColors(prefs)
+            if (key == QUICK_BACKGROUND_COLORS_PREF) shortcutBackgrounds = readQuickBackgroundColors(prefs)
             if (key == SHORTCUT_ICON_RECENT_COLORS_PREF) shortcutRecentColors = readShortcutRecentColors(prefs)
             if (key == "migrated_shortcuts") migratedQuickKeys = prefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()
             if (key == "shortcut_order") shortcutOrder = readQuickOrder(prefs, key)
@@ -308,9 +314,9 @@ fun FileBrowserScreen(
         quickPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { quickPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    fun saveShortcutAppearance(bookmark: Bookmark, iconId: String?, colorId: String?, rememberCustom: Boolean = false) {
+    fun saveShortcutAppearance(target: QuickTileTarget, iconId: String?, colorId: String?, rememberCustom: Boolean = false) {
         // Read both current maps so independent pane edits do not overwrite one another.
-        val key = quickBookmarkKey(bookmark)
+        val key = target.appearanceKey
         shortcutIcons = ShortcutIconIds.update(readShortcutIcons(quickPrefs), key, iconId)
         shortcutIconColors = ShortcutIconColorIds.update(readShortcutIconColors(quickPrefs), key, colorId)
         val editor = quickPrefs.edit()
@@ -321,6 +327,19 @@ fun FileBrowserScreen(
             editor.putString(SHORTCUT_ICON_RECENT_COLORS_PREF, encodeShortcutRecentColors(shortcutRecentColors))
         }
         editor.apply()
+    }
+    fun saveQuickBackground(target: QuickTileTarget, value: String?, rememberCustom: Boolean = false) {
+        shortcutBackgrounds = ShortcutIconColorIds.update(readQuickBackgroundColors(quickPrefs), target.appearanceKey, value)
+        val editor = quickPrefs.edit().putString(QUICK_BACKGROUND_COLORS_PREF, encodeShortcutIconColors(shortcutBackgrounds))
+        if (rememberCustom) {
+            shortcutRecentColors = ShortcutIconColorIds.recent(readShortcutRecentColors(quickPrefs), value)
+            editor.putString(SHORTCUT_ICON_RECENT_COLORS_PREF, encodeShortcutRecentColors(shortcutRecentColors))
+        }
+        editor.apply()
+    }
+    fun resetQuickAppearance(target: QuickTileTarget) {
+        saveShortcutAppearance(target, null, null)
+        saveQuickBackground(target, null)
     }
     fun saveQuickShortcuts(shortcuts: List<Bookmark>) {
         quickShortcuts = shortcuts
@@ -354,7 +373,7 @@ fun FileBrowserScreen(
             }
             is QuickTileTarget.Shortcut -> {
                 saveQuickShortcuts(quickShortcuts.filterNot { quickBookmarkKey(it) == quickBookmarkKey(target.bookmark) })
-                saveShortcutAppearance(target.bookmark, null, null)
+                resetQuickAppearance(target)
             }
             is QuickTileTarget.Saved -> removeBookmarkTarget = target.bookmark
         }
@@ -1297,6 +1316,11 @@ fun FileBrowserScreen(
                     pinnedBookmarks = quickShortcuts,
                     shortcutIcons = shortcutIcons,
                     shortcutIconColors = shortcutIconColors,
+                    shortcutBackgrounds = shortcutBackgrounds,
+                    incomingQuickCross = incomingQuickCross,
+                    onQuickCross = onQuickCross,
+                    onQuickCrossConsumed = onQuickCrossConsumed,
+                    onQuickCrossEmpty = { runCatching { paneContentFocus?.requestFocus() } },
                     shortcutOrder = shortcutOrder,
                     bookmarkOrder = bookmarkOrder,
                     movingTile = movingQuickTile,
@@ -1526,11 +1550,16 @@ fun FileBrowserScreen(
             }))
             if (currentLocation is BrowseLocation.QuickAccess) {
                 focusedQuickTile?.let { tile ->
-                    if (tile is QuickTileTarget.Shortcut) {
-                        add(Triple(Icons.Filled.Edit, context.getString(R.string.quick_change_icon), {
-                            closeContext(); shortcutIconTarget = tile.bookmark
+                    add(Triple(Icons.Filled.Edit, context.getString(R.string.quick_change_icon), {
+                        closeContext(); shortcutIconTarget = tile
+                    }))
+                    add(Triple(Icons.Filled.Edit, context.getString(R.string.quick_change_background), {
+                        closeContext(); shortcutBackgroundTarget = tile
+                    }))
+                    if (tile.appearanceKey in shortcutIcons || tile.appearanceKey in shortcutIconColors || tile.appearanceKey in shortcutBackgrounds)
+                        add(Triple(Icons.Filled.Edit, context.getString(R.string.quick_reset_appearance), {
+                            closeContext(); resetQuickAppearance(tile)
                         }))
-                    }
                     add(Triple(Icons.Filled.Delete, context.getString(if (tile.isBookmark) R.string.quick_remove_bookmark else R.string.quick_remove_shortcut), {
                         closeContext(); removeQuickTile(tile)
                     }))
@@ -1920,7 +1949,7 @@ fun FileBrowserScreen(
                     if (addBookmarkToQuickAccess) {
                         val key = quickBookmarkKey(bookmark)
                         saveQuickShortcuts(quickShortcuts.filterNot { quickBookmarkKey(it) == key } + bookmark)
-                        shortcutIconTarget = bookmark
+                        shortcutIconTarget = QuickTileTarget.Shortcut(bookmark)
                     } else {
                         // A deliberately added bookmark is independent from the shortcut.
                         pinnedBookmarkKeys = pinnedBookmarkKeys - quickBookmarkKey(bookmark)
@@ -1933,19 +1962,30 @@ fun FileBrowserScreen(
         )
     }
 
-    shortcutIconTarget?.let { bookmark ->
+    shortcutIconTarget?.let { target ->
         ShortcutIconDialog(
-            selectedId = shortcutIcons[quickBookmarkKey(bookmark)],
-            selectedColorId = shortcutIconColors[quickBookmarkKey(bookmark)],
+            selectedId = shortcutIcons[target.appearanceKey] ?: target.defaultIconId,
+            selectedColorId = shortcutIconColors[target.appearanceKey],
             recentColors = shortcutRecentColors,
             onSelect = { icon, color, recentCustom ->
-                saveShortcutAppearance(bookmark, icon, color, recentCustom)
+                saveShortcutAppearance(target, icon, color, recentCustom)
                 shortcutIconTarget = null
             },
             onDismiss = { shortcutIconTarget = null }
         )
     }
 
+    shortcutBackgroundTarget?.let { target ->
+        ShortcutIconColorDialog(
+            iconId = shortcutIcons[target.appearanceKey] ?: target.defaultIconId,
+            selectedColorId = shortcutBackgrounds[target.appearanceKey],
+            recent = shortcutRecentColors,
+            backgroundMode = true,
+            automaticColor = if (target.isBookmark) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+            onChoose = { color, custom -> saveQuickBackground(target, color, custom); shortcutBackgroundTarget = null },
+            onDismiss = { shortcutBackgroundTarget = null }
+        )
+    }
     removeBookmarkTarget?.let { bookmark ->
         ConfirmationDialog(
             title = stringResource(R.string.quick_remove_bookmark),
@@ -2053,6 +2093,11 @@ private fun QuickAccessView(
     pinnedBookmarks: List<Bookmark> = emptyList(),
     shortcutIcons: Map<String, String> = emptyMap(),
     shortcutIconColors: Map<String, String> = emptyMap(),
+    shortcutBackgrounds: Map<String, String> = emptyMap(),
+    incomingQuickCross: QuickPaneCross? = null,
+    onQuickCross: (QuickPaneCross) -> Unit = {},
+    onQuickCrossConsumed: () -> Unit = {},
+    onQuickCrossEmpty: () -> Unit = {},
     shortcutOrder: List<String> = emptyList(),
     bookmarkOrder: List<String> = emptyList(),
     movingTile: QuickTileTarget? = null,
@@ -2070,6 +2115,9 @@ private fun QuickAccessView(
     onPickFolder: (() -> Unit)? = null
 ) {
     if (!hasPermission) {
+        LaunchedEffect(incomingQuickCross) {
+            if (incomingQuickCross != null) { onQuickCrossEmpty(); onQuickCrossConsumed() }
+        }
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Icon(
@@ -2118,6 +2166,21 @@ private fun QuickAccessView(
             }
         }
 
+        LaunchedEffect(incomingQuickCross) {
+            val request = incomingQuickCross ?: return@LaunchedEffect
+            gridMoveJob?.cancel()
+            androidx.compose.runtime.withFrameNanos { }
+            val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
+            val target = QuickPaneNavigation.target(request, topKeys, bookmarkKeys, columns)
+            if (target != null && movingTile == null) {
+                val index = allKeys.indexOf(target)
+                if (quickGridState.layoutInfo.visibleItemsInfo.none { it.key == target }) quickGridState.scrollToItem(index)
+                androidx.compose.runtime.withFrameNanos { }
+                val focused = runCatching { requesters[target]?.requestFocus() == true }.getOrDefault(false)
+                if (!focused) onQuickCrossEmpty()
+            } else onQuickCrossEmpty()
+            onQuickCrossConsumed()
+        }
         LaunchedEffect(movingTile?.key, previewOrder) {
             val moving = movingTile ?: return@LaunchedEffect
             val index = allKeys.indexOf(moving.key)
@@ -2142,7 +2205,11 @@ private fun QuickAccessView(
                 if (event.type == KeyEventType.KeyUp) {
                     // Hand off focus only after the entire crossing press is consumed here.
                     if (paneSwitchPress.up(key, native.keyCode, native.downTime, native.deviceId, native.isCanceled)) {
-                        onSwitchPane()
+                        val inTop = key in topKeys
+                        val group = if (inTop) topKeys else bookmarkKeys
+                        val index = group.indexOf(key)
+                        if (index >= 0) onQuickCross(QuickPaneCross(!inTop, index / quickGridState.layoutInfo.maxSpan.coerceAtLeast(1), paneRole == PaneRole.SOURCE))
+                        else onSwitchPane()
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -2193,7 +2260,7 @@ private fun QuickAccessView(
                     }
                     Key.DirectionRight -> {
                         if (column < columns - 1 && index < group.lastIndex) focusTile(group[index + 1])
-                        else if (movingTile == null && column == columns - 1 && paneRole == PaneRole.SOURCE && native.repeatCount == 0) {
+                        else if (movingTile == null && (column == columns - 1 || index == group.lastIndex) && paneRole == PaneRole.SOURCE && native.repeatCount == 0) {
                             paneSwitchPress.down(key, native.keyCode, native.downTime, native.deviceId, native.repeatCount)
                         }
                     }
@@ -2220,10 +2287,13 @@ private fun QuickAccessView(
         ) {
             items(topKeys, key = { it }) { key ->
                 when (val tile = byKey.getValue(key)) {
-                    is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), isMoving = movingTile?.key == key, onClick = { tileClick(tile) })
+                    is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), isMoving = movingTile?.key == key,
+                        shortcutIconId = shortcutIcons[tile.appearanceKey], shortcutIconColorId = shortcutIconColors[tile.appearanceKey],
+                        backgroundColorId = shortcutBackgrounds[tile.appearanceKey], onClick = { tileClick(tile) })
                     is QuickTileTarget.Shortcut -> BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isQuickShortcut = true, isMoving = movingTile?.key == key,
                         shortcutIconId = shortcutIcons[quickBookmarkKey(tile.bookmark)],
-                        shortcutIconColorId = shortcutIconColors[quickBookmarkKey(tile.bookmark)],
+                        shortcutIconColorId = shortcutIconColors[tile.appearanceKey],
+                        backgroundColorId = shortcutBackgrounds[tile.appearanceKey],
                         modifier = topTileModifier(key), onClick = { tileClick(tile) })
                     else -> Unit
                 }
@@ -2239,7 +2309,8 @@ private fun QuickAccessView(
             items(bookmarkKeys, key = { it }) { key ->
                 val tile = byKey.getValue(key) as QuickTileTarget.Saved
                 BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isMoving = movingTile?.key == key, modifier = topTileModifier(key),
-                    onClick = { tileClick(tile) })
+                    shortcutIconId = shortcutIcons[tile.appearanceKey], shortcutIconColorId = shortcutIconColors[tile.appearanceKey],
+                    backgroundColorId = shortcutBackgrounds[tile.appearanceKey], onClick = { tileClick(tile) })
             }
         }
     }
@@ -2365,7 +2436,11 @@ private fun StorageUsageBar(usedBytes: Long, totalBytes: Long) {
 }
 
 @Composable
-private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier, isMoving: Boolean = false, onClick: () -> Unit) {
+private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier, isMoving: Boolean = false,
+    shortcutIconId: String? = null, shortcutIconColorId: String? = null, backgroundColorId: String? = null, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val background = shortcutBackgroundColor(backgroundColorId)
+    val textColor = background?.let(::quickContrastText) ?: if (item.enabled) scheme.onSurface else scheme.onSurfaceVariant
     Card(
         onClick = onClick,
         modifier = modifier
@@ -2374,6 +2449,8 @@ private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier
         colors = CardDefaults.cardColors(
             containerColor = if (isMoving) {
                 androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, 0.28f)
+            } else if (background != null) {
+                background
             } else if (item.enabled) {
                 MaterialTheme.colorScheme.surfaceContainerHighest
             } else {
@@ -2389,10 +2466,10 @@ private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier
             verticalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = getIconForQuickAccess(item.icon),
+                imageVector = shortcutIconId?.let(::shortcutIconVector) ?: getIconForQuickAccess(item.icon),
                 contentDescription = item.name,
                 modifier = Modifier.size(32.dp),
-                tint = if (item.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (shortcutIconColorId != null) shortcutIconTint(shortcutIconColorId, scheme) else quickAutomaticIcon(if (item.enabled) scheme.primary else scheme.onSurfaceVariant, background)
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -2400,7 +2477,7 @@ private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (item.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                color = textColor
             )
         }
     }
@@ -2413,10 +2490,14 @@ private fun BookmarkCard(
     isQuickShortcut: Boolean = false,
     shortcutIconId: String? = null,
     shortcutIconColorId: String? = null,
+    backgroundColorId: String? = null,
     isMoving: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val background = shortcutBackgroundColor(backgroundColorId)
+    val textColor = background?.let(::quickContrastText) ?: if (isQuickShortcut) scheme.onSurface else if (isEditMode) scheme.onErrorContainer else scheme.onSecondaryContainer
     Card(
         onClick = onClick,
         modifier = modifier
@@ -2424,6 +2505,7 @@ private fun BookmarkCard(
             .height(100.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isMoving) androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, 0.28f)
+            else if (background != null) background
             else if (isQuickShortcut) MaterialTheme.colorScheme.surfaceContainerHighest
             else if (isEditMode) MaterialTheme.colorScheme.errorContainer
             else MaterialTheme.colorScheme.secondaryContainer
@@ -2438,11 +2520,11 @@ private fun BookmarkCard(
         ) {
             Icon(
                 imageVector = if (isEditMode) Icons.Default.Delete
-                else if (isQuickShortcut) shortcutIconVector(shortcutIconId)
+                else if (shortcutIconId != null || isQuickShortcut) shortcutIconVector(shortcutIconId)
                 else Icons.Default.Bookmark,
                 contentDescription = null,
                 modifier = Modifier.size(if (isQuickShortcut) 32.dp else 28.dp),
-                tint = if (isQuickShortcut) shortcutIconTint(shortcutIconColorId, MaterialTheme.colorScheme) else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                tint = if (shortcutIconColorId != null) shortcutIconTint(shortcutIconColorId, scheme) else quickAutomaticIcon(if (isQuickShortcut) scheme.primary else if (isEditMode) scheme.onErrorContainer else scheme.onSecondaryContainer, background)
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -2450,7 +2532,7 @@ private fun BookmarkCard(
                 style = if (isQuickShortcut) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                 maxLines = if (isQuickShortcut) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isQuickShortcut) MaterialTheme.colorScheme.onSurface else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                color = textColor
             )
         }
     }
@@ -2750,6 +2832,19 @@ private fun quickAccessKey(item: QuickAccessItem): String =
 private fun quickBookmarkKey(bookmark: Bookmark): String = "${bookmark.access}:${bookmark.path}"
 
 private sealed class QuickTileTarget(val key: String, val isBookmark: Boolean) {
+    val defaultIconId: String get() = when (this) {
+        is System -> when (item.icon.lowercase()) {
+            "storage", "downloads", "documents", "pictures", "music", "movies", "dcim", "root", "sd", "cloud" -> item.icon.lowercase()
+            "shizuku", "terminal" -> "settings"
+            else -> "folder"
+        }
+        else -> "bookmark"
+    }
+    val appearanceKey: String get() = when (this) {
+        is System -> QuickPaneNavigation.appearanceKey("system", quickAccessKey(item))
+        is Shortcut -> QuickPaneNavigation.appearanceKey("shortcut", quickBookmarkKey(bookmark))
+        is Saved -> QuickPaneNavigation.appearanceKey("bookmark", quickBookmarkKey(bookmark))
+    }
     data class System(val item: QuickAccessItem) : QuickTileTarget("system:${quickAccessKey(item)}", false)
     data class Shortcut(val bookmark: Bookmark) : QuickTileTarget("shortcut:${quickBookmarkKey(bookmark)}", false)
     data class Saved(val bookmark: Bookmark) : QuickTileTarget("bookmark:${quickBookmarkKey(bookmark)}", true)
