@@ -280,30 +280,79 @@ fun FileBrowserScreen(
     val quickPrefs = remember(context) { context.getSharedPreferences("quick_access_layout", Context.MODE_PRIVATE) }
     var hiddenQuickKeys by remember { mutableStateOf(quickPrefs.getStringSet("hidden", emptySet()).orEmpty().toSet()) }
     var pinnedBookmarkKeys by remember { mutableStateOf(quickPrefs.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
+    var quickShortcuts by remember { mutableStateOf(readQuickShortcuts(quickPrefs)) }
+    var migratedQuickKeys by remember { mutableStateOf(quickPrefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()) }
+    var shortcutOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "shortcut_order")) }
+    var bookmarkOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "bookmark_order")) }
+    var focusedQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var movingQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var removeBookmarkTarget by remember { mutableStateOf<Bookmark?>(null) }
     DisposableEffect(quickPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
             if (key == "hidden") hiddenQuickKeys = prefs.getStringSet("hidden", emptySet()).orEmpty().toSet()
             if (key == "pinned") pinnedBookmarkKeys = prefs.getStringSet("pinned", emptySet()).orEmpty().toSet()
+            if (key == "shortcuts_v2") quickShortcuts = readQuickShortcuts(prefs)
+            if (key == "migrated_shortcuts") migratedQuickKeys = prefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()
+            if (key == "shortcut_order") shortcutOrder = readQuickOrder(prefs, key)
+            if (key == "bookmark_order") bookmarkOrder = readQuickOrder(prefs, key)
         }
         quickPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { quickPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    fun toggleQuickItem(item: QuickAccessItem) {
-        val key = quickAccessKey(item)
-        hiddenQuickKeys = if (key in hiddenQuickKeys) hiddenQuickKeys - key else hiddenQuickKeys + key
-        quickPrefs.edit().putStringSet("hidden", hiddenQuickKeys).apply()
+    fun saveQuickShortcuts(shortcuts: List<Bookmark>) {
+        quickShortcuts = shortcuts
+        quickPrefs.edit().putString("shortcuts_v2", encodeQuickShortcuts(shortcuts)).apply()
     }
-    fun togglePinnedBookmark(bookmark: Bookmark) {
-        val key = quickBookmarkKey(bookmark)
-        pinnedBookmarkKeys = if (key in pinnedBookmarkKeys) pinnedBookmarkKeys - key else pinnedBookmarkKeys + key
-        quickPrefs.edit().putStringSet("pinned", pinnedBookmarkKeys).apply()
+    LaunchedEffect(customBookmarks, pinnedBookmarkKeys, migratedQuickKeys) {
+        val legacy = customBookmarks.filter { quickBookmarkKey(it) in pinnedBookmarkKeys && quickBookmarkKey(it) !in migratedQuickKeys }
+        if (legacy.isNotEmpty()) {
+            val keys = legacy.map(::quickBookmarkKey)
+            val saved = (quickShortcuts + legacy).distinctBy(::quickBookmarkKey)
+            quickShortcuts = saved
+            migratedQuickKeys = migratedQuickKeys + keys
+            quickPrefs.edit().putString("shortcuts_v2", encodeQuickShortcuts(saved))
+                .putStringSet("migrated_shortcuts", migratedQuickKeys).apply()
+        }
     }
-    fun removeQuickBookmark(bookmark: Bookmark) {
-        pinnedBookmarkKeys = pinnedBookmarkKeys - quickBookmarkKey(bookmark)
-        quickPrefs.edit().putStringSet("pinned", pinnedBookmarkKeys).apply()
-        onRemoveBookmark(bookmark)
+    fun currentQuickBookmark(name: String): Bookmark? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        return when (val loc = currentLocation) {
+            is BrowseLocation.FileSystem -> Bookmark(trimmed, loc.file.absolutePath, "file")
+            is BrowseLocation.SAF -> { val uri = state.currentDir ?: loc.uri; Bookmark(trimmed, uri.toString(), uri.scheme) }
+            else -> null
+        }
     }
-    var showManageQuickAccess by remember { mutableStateOf(false) }
+    fun removeQuickTile(target: QuickTileTarget) {
+        when (target) {
+            is QuickTileTarget.System -> {
+                hiddenQuickKeys = hiddenQuickKeys + quickAccessKey(target.item)
+                quickPrefs.edit().putStringSet("hidden", hiddenQuickKeys).apply()
+            }
+            is QuickTileTarget.Shortcut -> saveQuickShortcuts(quickShortcuts.filterNot { quickBookmarkKey(it) == quickBookmarkKey(target.bookmark) })
+            is QuickTileTarget.Saved -> removeBookmarkTarget = target.bookmark
+        }
+    }
+    fun moveQuickTile(target: QuickTileTarget): Boolean {
+        val origin = movingQuickTile ?: return false
+        if (origin.isBookmark != target.isBookmark) return true
+        val keys = if (origin.isBookmark) {
+            orderedQuickKeys(customBookmarks.filterNot { quickBookmarkKey(it) in pinnedBookmarkKeys }.map { QuickTileTarget.Saved(it).key }, bookmarkOrder)
+        } else {
+            orderedQuickKeys(
+                state.quickAccessItems.distinctBy(::quickAccessKey).filterNot { quickAccessKey(it) in hiddenQuickKeys }.map { QuickTileTarget.System(it).key } +
+                    quickShortcuts.map { QuickTileTarget.Shortcut(it).key }, shortcutOrder)
+        }
+        val from = keys.indexOf(origin.key)
+        val to = keys.indexOf(target.key)
+        if (from >= 0 && to >= 0) {
+            val reordered = keys.toMutableList().apply { add(to, removeAt(from)) }.toList()
+            if (origin.isBookmark) bookmarkOrder = reordered else shortcutOrder = reordered
+            quickPrefs.edit().putString(if (origin.isBookmark) "bookmark_order" else "shortcut_order", org.json.JSONArray(reordered).toString()).apply()
+        }
+        movingQuickTile = null
+        return true
+    }
     var addBookmarkToQuickAccess by remember { mutableStateOf(false) }
 
     val selected = state.selectedItems
@@ -434,7 +483,7 @@ fun FileBrowserScreen(
 
     BackHandler(enabled = backEnabled && currentLocation is BrowseLocation.QuickAccess && !searchActive &&
         !isPickerMode && !pickFolderMode && !isTreePickMode && !isCreateDocumentMode) {
-        // At home, Back does not close the file manager.
+        movingQuickTile = null
     }
 
     val totalItems = if (isFiltering) visibleCount else totalCount
@@ -572,7 +621,7 @@ fun FileBrowserScreen(
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
-                            IconButton(onClick = { if (currentLocation is BrowseLocation.QuickAccess) showManageQuickAccess = true else onShowQuickAccess() }, modifier = firstToolbarModifier) {
+                            IconButton(onClick = onShowQuickAccess, modifier = firstToolbarModifier) {
                                 Icon(Icons.Default.Home, contentDescription = stringResource(R.string.home))
                             }
                         }
@@ -713,13 +762,6 @@ fun FileBrowserScreen(
                                             addBookmarkToQuickAccess = true
                                             showAddBookmarkDialog = true
                                         }
-                                    )
-                                }
-                                if (currentLocation is BrowseLocation.QuickAccess) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.manage_quick_access)) },
-                                        leadingIcon = { Icon(Icons.Default.Edit, null) },
-                                        onClick = { overflowMenuExpanded = false; showManageQuickAccess = true }
                                     )
                                 }
                                 if (!pickFolderMode && currentLocation !is BrowseLocation.QuickAccess && currentDirUri != null) {
@@ -885,7 +927,7 @@ fun FileBrowserScreen(
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                        color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, 0.28f)
                     ) {
                         Column(
                             modifier = Modifier
@@ -1183,7 +1225,7 @@ fun FileBrowserScreen(
                             if (event.type == KeyEventType.KeyUp) onSwitchPane()
                             true
                         }
-                        navigationOnly && center -> {
+                        navigationOnly && center && movingQuickTile == null -> {
                             if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
                                 navigationHoldJob?.cancel()
                                 navigationLongTriggered = false
@@ -1212,13 +1254,17 @@ fun FileBrowserScreen(
             is BrowseLocation.QuickAccess -> {
                 QuickAccessView(
                     items = state.quickAccessItems.filter { quickAccessKey(it) !in hiddenQuickKeys },
-                    customBookmarks = customBookmarks,
-                    pinnedBookmarks = customBookmarks.filter { quickBookmarkKey(it) in pinnedBookmarkKeys },
+                    customBookmarks = customBookmarks.filterNot { quickBookmarkKey(it) in pinnedBookmarkKeys },
+                    pinnedBookmarks = quickShortcuts,
+                    shortcutOrder = shortcutOrder,
+                    bookmarkOrder = bookmarkOrder,
+                    movingTile = movingQuickTile,
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
+                    onTileFocused = { focusedQuickTile = it },
+                    onTileActivated = ::moveQuickTile,
                     onItemClick = onQuickAccessClick,
                     onBookmarkClick = onBookmarkClick,
-                    onRemoveBookmark = ::removeQuickBookmark,
                     onRequestPermission = onRequestPermission,
                     onPickFolder = onPickRoot,
                     hasPermission = state.canAccessFileSystem,
@@ -1436,7 +1482,15 @@ fun FileBrowserScreen(
                 closeContext(); requestTopBar = true
             }))
             if (currentLocation is BrowseLocation.QuickAccess) {
-                add(Triple(Icons.Filled.Edit, context.getString(R.string.manage_quick_access), { closeContext(); showManageQuickAccess = true }))
+                focusedQuickTile?.let { tile ->
+                    add(Triple(Icons.Filled.Delete, context.getString(if (tile.isBookmark) R.string.quick_remove_bookmark else R.string.quick_remove_shortcut), {
+                        closeContext(); removeQuickTile(tile)
+                    }))
+                    add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.quick_move_tile), {
+                        movingQuickTile = tile
+                        closeContext()
+                    }))
+                }
             }
             if (targets.isNotEmpty()) {
             if (paneRole != PaneRole.SINGLE) {
@@ -1812,16 +1866,16 @@ fun FileBrowserScreen(
             initialName = pendingBookmarkName,
             onDismiss = { showAddBookmarkDialog = false },
             onConfirm = { name ->
-                onAddBookmark(name)
-                if (addBookmarkToQuickAccess && name.isNotBlank()) {
-                    val pinKey = when (val loc = currentLocation) {
-                        is BrowseLocation.FileSystem -> "file:${loc.file.absolutePath}"
-                        is BrowseLocation.SAF -> "${loc.uri.scheme}:${loc.uri}"
-                        else -> null
-                    }
-                    if (pinKey != null) {
-                        pinnedBookmarkKeys = pinnedBookmarkKeys + pinKey
+                val bookmark = currentQuickBookmark(name)
+                if (bookmark != null) {
+                    if (addBookmarkToQuickAccess) {
+                        val key = quickBookmarkKey(bookmark)
+                        saveQuickShortcuts(quickShortcuts.filterNot { quickBookmarkKey(it) == key } + bookmark)
+                    } else {
+                        // A deliberately added bookmark is independent from the shortcut.
+                        pinnedBookmarkKeys = pinnedBookmarkKeys - quickBookmarkKey(bookmark)
                         quickPrefs.edit().putStringSet("pinned", pinnedBookmarkKeys).apply()
+                        onAddBookmark(name)
                     }
                 }
                 showAddBookmarkDialog = false
@@ -1829,16 +1883,12 @@ fun FileBrowserScreen(
         )
     }
 
-    if (showManageQuickAccess) {
-        QuickAccessManagementDialog(
-            items = state.quickAccessItems.distinctBy(::quickAccessKey),
-            bookmarks = customBookmarks,
-            hidden = hiddenQuickKeys,
-            pinned = pinnedBookmarkKeys,
-            onToggleItem = ::toggleQuickItem,
-            onTogglePin = ::togglePinnedBookmark,
-            onRemove = ::removeQuickBookmark,
-            onDismiss = { showManageQuickAccess = false }
+    removeBookmarkTarget?.let { bookmark ->
+        ConfirmationDialog(
+            title = stringResource(R.string.quick_remove_bookmark),
+            message = stringResource(R.string.remove_bookmark_prompt, bookmark.name),
+            onConfirm = { onRemoveBookmark(bookmark); removeBookmarkTarget = null },
+            onDismiss = { removeBookmarkTarget = null }
         )
     }
 
@@ -1938,11 +1988,15 @@ private fun QuickAccessView(
     items: List<QuickAccessItem>,
     customBookmarks: List<Bookmark>,
     pinnedBookmarks: List<Bookmark> = emptyList(),
+    shortcutOrder: List<String> = emptyList(),
+    bookmarkOrder: List<String> = emptyList(),
+    movingTile: QuickTileTarget? = null,
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     onItemClick: (QuickAccessItem) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
-    onRemoveBookmark: (Bookmark) -> Unit,
+    onTileFocused: (QuickTileTarget) -> Unit = {},
+    onTileActivated: (QuickTileTarget) -> Boolean = { false },
     onRequestPermission: () -> Unit,
     hasPermission: Boolean,
     modifier: Modifier = Modifier,
@@ -1971,19 +2025,20 @@ private fun QuickAccessView(
         val uniqueItems = remember(items) {
             items.distinctBy { it.file?.absolutePath ?: it.uri?.toString() ?: it.name }
         }
-        var isEditMode by remember { mutableStateOf(false) }
-        val hasBookmarks = customBookmarks.isNotEmpty()
         val quickGridState = remember { LazyGridState() }
         val gridScope = rememberCoroutineScope()
         var gridMoveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        val topKeys = uniqueItems.map(::quickAccessKey) + pinnedBookmarks.map { "pin_${it.path}_${it.access}" }
-        val bookmarkKeys = customBookmarks.map { "bm_${it.path}_${it.access}" }
+        val topTiles = uniqueItems.map { QuickTileTarget.System(it) } + pinnedBookmarks.map { QuickTileTarget.Shortcut(it) }
+        val savedTiles = customBookmarks.map { QuickTileTarget.Saved(it) }
+        val topKeys = orderedQuickKeys(topTiles.map { it.key }, shortcutOrder)
+        val bookmarkKeys = orderedQuickKeys(savedTiles.map { it.key }, bookmarkOrder)
+        val byKey = (topTiles + savedTiles).associateBy { it.key }
         val headerKey = "quick_bookmarks_header"
         val allKeys = topKeys + headerKey + bookmarkKeys
-        val requesters = remember(allKeys) { allKeys.associateWith { FocusRequester() } }
+        val requesters = remember { mutableMapOf<String, FocusRequester>() }
 
         fun focusTile(key: String) {
-            val requester = requesters[key] ?: return
+            val requester = requesters.getOrPut(key) { FocusRequester() }
             val index = allKeys.indexOf(key)
             if (index < 0 || gridMoveJob?.isActive == true) return
             gridMoveJob = gridScope.launch {
@@ -1996,51 +2051,55 @@ private fun QuickAccessView(
         }
 
         fun topTileModifier(key: String): Modifier = Modifier
-            .focusRequester(requesters.getValue(key))
+            .focusRequester(requesters.getOrPut(key) { FocusRequester() })
+            .onFocusChanged { if (it.isFocused) byKey[key]?.let(onTileFocused) }
             .onPreviewKeyEvent { event ->
                 val direction = event.key
                 if (direction != Key.DirectionLeft && direction != Key.DirectionRight &&
                     direction != Key.DirectionUp && direction != Key.DirectionDown) return@onPreviewKeyEvent false
-                // Handle navigation ourselves to prevent spatial focus finding the opposite pane.
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                 val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
                 val inTop = key in topKeys
                 val group = if (inTop) topKeys else bookmarkKeys
                 val index = group.indexOf(key)
-                if (key == headerKey) {
-                    when (direction) {
-                        Key.DirectionUp -> topKeys.lastOrNull()?.let(::focusTile)
-                        Key.DirectionDown -> bookmarkKeys.getOrNull(minOf(columns - 1, bookmarkKeys.lastIndex))?.let(::focusTile)
-                    }
-                    return@onPreviewKeyEvent true
-                }
                 if (index < 0) return@onPreviewKeyEvent true
                 val column = index % columns
                 val row = index / columns
                 when (direction) {
                     Key.DirectionUp -> {
                         if (row > 0) focusTile(group[index - columns])
-                        else if (!inTop) {
-                            if (hasBookmarks) focusTile(headerKey)
-                            else topKeys.lastOrNull()?.let(::focusTile)
+                        else if (!inTop && movingTile == null && topKeys.isNotEmpty()) {
+                            val start = ((topKeys.size - 1) / columns) * columns
+                            focusTile(topKeys[minOf(start + column, topKeys.lastIndex)])
                         }
                     }
                     Key.DirectionDown -> {
                         val nextRow = (row + 1) * columns
                         if (nextRow < group.size) focusTile(group[minOf(nextRow + column, group.lastIndex)])
-                        else if (inTop && hasBookmarks) focusTile(headerKey)
+                        else if (inTop && movingTile == null && bookmarkKeys.isNotEmpty()) {
+                            focusTile(bookmarkKeys[minOf(column, bookmarkKeys.lastIndex)])
+                        }
                     }
                     Key.DirectionLeft -> {
                         if (column > 0) focusTile(group[index - 1])
-                        else if (paneRole == PaneRole.TARGET && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                        else if (movingTile == null && paneRole == PaneRole.TARGET && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
                     }
                     Key.DirectionRight -> {
                         if (column < columns - 1 && index < group.lastIndex) focusTile(group[index + 1])
-                        else if (column == columns - 1 && paneRole == PaneRole.SOURCE && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                        else if (movingTile == null && column == columns - 1 && paneRole == PaneRole.SOURCE && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
                     }
                 }
                 true
             }
+
+        fun tileClick(tile: QuickTileTarget) {
+            if (onTileActivated(tile)) return
+            when (tile) {
+                is QuickTileTarget.System -> if (tile.item.enabled) onItemClick(tile.item)
+                is QuickTileTarget.Shortcut -> onBookmarkClick(tile.bookmark)
+                is QuickTileTarget.Saved -> onBookmarkClick(tile.bookmark)
+            }
+        }
 
         LazyVerticalGrid(
             state = quickGridState,
@@ -2050,62 +2109,26 @@ private fun QuickAccessView(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(
-                uniqueItems,
-                key = { item ->
-                    item.file?.absolutePath
-                        ?: item.uri?.toString()
-                        ?: item.name
+            items(topKeys, key = { it }) { key ->
+                when (val tile = byKey.getValue(key)) {
+                    is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), onClick = { tileClick(tile) })
+                    is QuickTileTarget.Shortcut -> BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isQuickShortcut = true,
+                        modifier = topTileModifier(key), onClick = { tileClick(tile) })
+                    else -> Unit
                 }
-            ) { item ->
-                QuickAccessCard(item = item, modifier = topTileModifier(quickAccessKey(item)), onClick = { if (item.enabled) onItemClick(item) })
-            }
-
-            items(pinnedBookmarks, key = { "pin_${it.path}_${it.access}" }) { bookmark ->
-                BookmarkCard(bookmark = bookmark, isEditMode = false, modifier = topTileModifier("pin_${bookmark.path}_${bookmark.access}"), onClick = { onBookmarkClick(bookmark) })
             }
             item(key = headerKey, span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        stringResource(R.string.bookmarks),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (hasBookmarks) {
-                        val editHint = stringResource(if (isEditMode) R.string.done else R.string.edit)
-                        TooltipBox(
-                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                                TooltipAnchorPosition.Above
-                            ),
-                            tooltip = { PlainTooltip { Text(editHint) } },
-                            state = rememberTooltipState(),
-                        ) {
-                            IconButton(onClick = { isEditMode = !isEditMode }, modifier = topTileModifier(headerKey)) {
-                                Icon(
-                                    if (isEditMode) Icons.Default.Check else Icons.Default.Edit,
-                                    contentDescription = editHint,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            items(customBookmarks, key = { "bm_${it.path}_${it.access}" }) { bookmark ->
-                BookmarkCard(
-                    bookmark = bookmark,
-                    isEditMode = isEditMode,
-                    modifier = topTileModifier("bm_${bookmark.path}_${bookmark.access}"),
-                    onClick = {
-                        if (isEditMode) onRemoveBookmark(bookmark) else onBookmarkClick(bookmark)
-                    }
+                Text(
+                    stringResource(R.string.bookmarks),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)
                 )
+            }
+            items(bookmarkKeys, key = { it }) { key ->
+                val tile = byKey.getValue(key) as QuickTileTarget.Saved
+                BookmarkCard(bookmark = tile.bookmark, isEditMode = false, modifier = topTileModifier(key),
+                    onClick = { tileClick(tile) })
             }
         }
     }
@@ -2274,6 +2297,7 @@ private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier
 private fun BookmarkCard(
     bookmark: Bookmark,
     isEditMode: Boolean,
+    isQuickShortcut: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -2283,7 +2307,8 @@ private fun BookmarkCard(
             .fillMaxWidth()
             .height(100.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isEditMode) MaterialTheme.colorScheme.errorContainer
+            containerColor = if (isQuickShortcut) MaterialTheme.colorScheme.surfaceContainerHighest
+            else if (isEditMode) MaterialTheme.colorScheme.errorContainer
             else MaterialTheme.colorScheme.secondaryContainer
         )
     ) {
@@ -2297,16 +2322,16 @@ private fun BookmarkCard(
             Icon(
                 imageVector = if (isEditMode) Icons.Default.Delete else Icons.Default.Bookmark,
                 contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                modifier = Modifier.size(if (isQuickShortcut) 32.dp else 28.dp),
+                tint = if (isQuickShortcut) MaterialTheme.colorScheme.primary else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (isEditMode) stringResource(R.string.tap_to_remove) else bookmark.name,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
+                style = if (isQuickShortcut) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                maxLines = if (isQuickShortcut) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                color = if (isQuickShortcut) MaterialTheme.colorScheme.onSurface else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
             )
         }
     }
@@ -2605,71 +2630,37 @@ private fun quickAccessKey(item: QuickAccessItem): String =
 
 private fun quickBookmarkKey(bookmark: Bookmark): String = "${bookmark.access}:${bookmark.path}"
 
-@Composable
-private fun QuickAccessManagementDialog(
-    items: List<QuickAccessItem>,
-    bookmarks: List<Bookmark>,
-    hidden: Set<String>,
-    pinned: Set<String>,
-    onToggleItem: (QuickAccessItem) -> Unit,
-    onTogglePin: (Bookmark) -> Unit,
-    onRemove: (Bookmark) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val first = remember { FocusRequester() }
-    var remove by remember { mutableStateOf<Bookmark?>(null) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AlertDialogDefaults.containerColor,
-            contentColor = AlertDialogDefaults.textContentColor
-        ) {
-            Column(Modifier.padding(12.dp)) {
-                Text(stringResource(R.string.manage_quick_access), style = MaterialTheme.typography.titleMedium)
-                Column(Modifier.heightIn(max = 390.dp).verticalScroll(rememberScrollState())) {
-                    Text(stringResource(R.string.quick_access), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    items.forEachIndexed { index, item ->
-                        val shown = quickAccessKey(item) !in hidden
-                        Row(
-                            Modifier.fillMaxWidth().height(36.dp)
-                                .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                                .clickable { onToggleItem(item) }.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(if (shown) Icons.Default.Check else Icons.Default.Close,
-                                contentDescription = stringResource(if (shown) R.string.quick_visible else R.string.quick_hidden),
-                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Text(stringResource(R.string.bookmarks), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-                    bookmarks.forEach { bookmark ->
-                        val isPinned = quickBookmarkKey(bookmark) in pinned
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(bookmark.name, modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            IconButton(onClick = { onTogglePin(bookmark) }) {
-                                Icon(if (isPinned) Icons.Default.Check else Icons.Default.Bookmark,
-                                    contentDescription = stringResource(if (isPinned) R.string.unpin_quick_access else R.string.pin_quick_access),
-                                    tint = MaterialTheme.colorScheme.primary)
-                            }
-                            IconButton(onClick = { remove = bookmark }) {
-                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                }
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.done)) }
-            }
-        }
-        LaunchedEffect(Unit) { if (items.isNotEmpty()) runCatching { first.requestFocus() } }
-    }
-    remove?.let { bookmark ->
-        ConfirmationDialog(
-            title = stringResource(R.string.delete),
-            message = stringResource(R.string.remove_bookmark_prompt, bookmark.name),
-            onConfirm = { onRemove(bookmark); remove = null },
-            onDismiss = { remove = null }
-        )
-    }
+private sealed class QuickTileTarget(val key: String, val isBookmark: Boolean) {
+    data class System(val item: QuickAccessItem) : QuickTileTarget("system:${quickAccessKey(item)}", false)
+    data class Shortcut(val bookmark: Bookmark) : QuickTileTarget("shortcut:${quickBookmarkKey(bookmark)}", false)
+    data class Saved(val bookmark: Bookmark) : QuickTileTarget("bookmark:${quickBookmarkKey(bookmark)}", true)
 }
+
+private fun orderedQuickKeys(keys: List<String>, order: List<String>): List<String> =
+    order.filter { it in keys }.distinct() + keys.filterNot { it in order }.distinct()
+
+private fun readQuickOrder(prefs: android.content.SharedPreferences, key: String): List<String> =
+    runCatching {
+        val array = org.json.JSONArray(prefs.getString(key, "[]") ?: "[]")
+        List(array.length()) { array.getString(it) }
+    }.getOrDefault(emptyList())
+
+private fun readQuickShortcuts(prefs: android.content.SharedPreferences): List<Bookmark> =
+    runCatching {
+        val array = org.json.JSONArray(prefs.getString("shortcuts_v2", "[]") ?: "[]")
+        List(array.length()) { index ->
+            val item = array.getJSONObject(index)
+            Bookmark(item.getString("name"), item.getString("path"), item.optString("access").takeIf { it.isNotBlank() })
+        }
+    }.getOrDefault(emptyList())
+
+private fun encodeQuickShortcuts(bookmarks: List<Bookmark>): String =
+    org.json.JSONArray().apply {
+        bookmarks.forEach { b ->
+            put(org.json.JSONObject().apply {
+                put("name", b.name)
+                put("path", b.path)
+                put("access", b.access ?: "")
+            })
+        }
+    }.toString()
