@@ -84,7 +84,7 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
             if(!write)return ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY,Handler(Looper.getMainLooper())){temp.delete()}
             return ParcelFileDescriptor.open(temp,ParcelFileDescriptor.parseMode(mode),uploadHandler){ error ->
                 if(error!=null){temp.delete()} else {
-                    try{PrivateDrive.uploadExisting(ctx(),documentId,temp);metadata.remove(documentId);temp.delete();PrivateDrive.notifyRoots(ctx())}
+                    try{PrivateDrive.uploadExisting(ctx(),documentId,temp);this@PrivateDriveDocumentsProvider.metadata.remove(documentId);temp.delete();PrivateDrive.notifyRoots(ctx())}
                     catch(_:Exception){Handler(Looper.getMainLooper()).post{
                         android.widget.Toast.makeText(ctx(),"Google Drive: nie udało się przesłać pliku",android.widget.Toast.LENGTH_LONG).show()
                     }}
