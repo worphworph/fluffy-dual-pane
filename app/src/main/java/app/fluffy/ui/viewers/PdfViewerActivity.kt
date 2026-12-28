@@ -12,6 +12,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
+import androidx.compose.foundation.Canvas
+import kotlin.math.floor
+import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
@@ -66,7 +72,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -101,8 +106,6 @@ import app.fluffy.ui.util.PdfColorMatrix
 import app.fluffy.ui.util.PdfColorMode
 import app.fluffy.util.AppLog
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -148,64 +151,96 @@ class PdfViewerActivity : ComponentActivity(), KoinComponent {
     }
 }
 
+private data class PdfViewportRequest(
+    val pageIndex: Int,
+    val width: Int,
+    val height: Int,
+    val zoom: Float,
+    val offset: Offset
+)
+
+private data class PdfViewportTile(val bitmap: Bitmap, val left: Int, val top: Int)
+
 private class PdfDoc(
     private val pfd: ParcelFileDescriptor,
     private val tmpFile: File? = null
 ) : AutoCloseable {
     private val renderer: PdfRenderer = PdfRenderer(pfd)
-    val pageCount: Int get() = renderer.pageCount
+    private val rendererLock = Any()
+    val pageCount: Int = renderer.pageCount
 
-    // in‑memory cache (~16 MB)
+    // Cache only the fit-to-screen previews, not zoomed pages.
     private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-        override fun entryRemoved(evicted: Boolean, key: String, oldValue: Bitmap, newValue: Bitmap?) {
-//            if (evicted) oldValue.recycle()
-        }
     }
 
-    suspend fun render(pageIndex: Int, viewportW: Int, viewportH: Int, scaleHint: Float): Bitmap =
+    suspend fun render(pageIndex: Int, viewportW: Int, viewportH: Int): Bitmap =
         withContext(Dispatchers.IO) {
-            val page = renderer.openPage(pageIndex)
-            try {
-                val baseW = page.width
-                val baseH = page.height
-                val bucket = bucket(scaleHint)
+            synchronized(rendererLock) {
+                val page = renderer.openPage(pageIndex)
+                try {
+                    val fit = minOf(viewportW.toFloat() / page.width, viewportH.toFloat() / page.height)
+                    val rawW = page.width * fit
+                    val rawH = page.height * fit
+                    val shrink = minOf(1f, 2048f / maxOf(rawW, rawH))
+                    val targetW = (rawW * shrink).toInt().coerceIn(1, 2048)
+                    val targetH = (rawH * shrink).toInt().coerceIn(1, 2048)
+                    val key = "$pageIndex@${targetW}x${targetH}"
+                    cache.get(key)?.let { return@synchronized it }
+                    val bmp = createBitmap(targetW, targetH)
+                    try {
+                        bmp.eraseColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        cache.put(key, bmp)
+                        bmp
+                    } catch (e: Exception) {
+                        bmp.recycle()
+                        throw e
+                    }
+                } finally { page.close() }
+            }
+        }
 
-                val fitScale = minOf(
-                    viewportW.toFloat() / baseW.toFloat(),
-                    viewportH.toFloat() / baseH.toFloat()
-                ).coerceAtLeast(0.5f)
-
-                val rawW = baseW * fitScale * bucket
-                val rawH = baseH * fitScale * bucket
-                val shrink = minOf(1f, 2048f / maxOf(rawW, rawH))
-                val targetW = (rawW * shrink).toInt().coerceIn(64, 2048)
-                val targetH = (rawH * shrink).toInt().coerceIn(64, 2048)
-                val key = "$pageIndex@$bucket@${targetW}x${targetH}"
-
-                cache.get(key)?.let { return@withContext it }
-
-                val bmp = createBitmap(targetW, targetH)
-                bmp.eraseColor(Color.WHITE)
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                val existing = cache.get(key)
-                if (existing != null) {
-                    bmp.recycle()
-                    return@withContext existing
-                }
-                cache.put(key, bmp)
-                bmp
-            } finally {
-                page.close()
+    // Android's affine matrix renders just the visible subsection at screen pixel density.
+    // Allocation is bounded by the visible viewport, independent of the zoom factor.
+    suspend fun renderVisible(request: PdfViewportRequest): PdfViewportTile? =
+        withContext(Dispatchers.IO) {
+            synchronized(rendererLock) {
+                val page = renderer.openPage(request.pageIndex)
+                try {
+                    val fit = minOf(request.width.toFloat() / page.width, request.height.toFloat() / page.height)
+                    val scale = fit * request.zoom
+                    val left = (request.width - page.width * scale) / 2f + request.offset.x
+                    val top = (request.height - page.height * scale) / 2f + request.offset.y
+                    val x0 = floor(left).toInt().coerceIn(0, request.width)
+                    val y0 = floor(top).toInt().coerceIn(0, request.height)
+                    val x1 = ceil(left + page.width * scale).toInt().coerceIn(0, request.width)
+                    val y1 = ceil(top + page.height * scale).toInt().coerceIn(0, request.height)
+                    if (x1 <= x0 || y1 <= y0) return@synchronized null
+                    val bitmap = createBitmap(x1 - x0, y1 - y0)
+                    try {
+                        bitmap.eraseColor(Color.WHITE)
+                        val matrix = Matrix().apply {
+                            setScale(scale, scale)
+                            postTranslate(left - x0, top - y0)
+                        }
+                        page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        PdfViewportTile(bitmap, x0, y0)
+                    } catch (e: Exception) {
+                        bitmap.recycle()
+                        throw e
+                    }
+                } finally { page.close() }
             }
         }
 
     override fun close() {
-        // Best-effort close: intentionally silent.
-        try { renderer.close() } catch (_: Exception) {}
-        try { pfd.close() } catch (_: Exception) {}
-        runCatching { tmpFile?.delete() }
-        cache.evictAll()
+        synchronized(rendererLock) {
+            try { renderer.close() } catch (_: Exception) {}
+            try { pfd.close() } catch (_: Exception) {}
+            runCatching { tmpFile?.delete() }
+            cache.evictAll()
+        }
     }
 
     companion object {
@@ -285,7 +320,6 @@ private fun PdfPageImage(
     pageIndex: Int,
     viewportW: Int,
     viewportH: Int,
-    scaleForQuality: Float,
     colorMode: PdfColorMode,
     darkModeActive: Boolean,
     onPageAspect: (Float) -> Unit = {},
@@ -295,20 +329,9 @@ private fun PdfPageImage(
 
     LaunchedEffect(pageIndex, viewportW, viewportH, doc) {
         bmp = null
-        snapshotFlow { bucket(scaleForQuality) }
-            .distinctUntilChanged()
-            .collectLatest { b ->
-                val buckets = if (b == 1f) listOf(1f) else listOf(1f, b)
-                for (bb in buckets) {
-                    val newBmp = runCatching {
-                        withContext(Dispatchers.IO) {
-                            doc.render(pageIndex, viewportW, viewportH, bb)
-                        }
-                    }.getOrNull() ?: break
-                    bmp = newBmp
-                    if (bb == b) break
-                }
-            }
+        try { bmp = doc.render(pageIndex, viewportW, viewportH) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { AppLog.d("PdfViewer", "Preview render failed", e) }
     }
 
     LaunchedEffect(bmp?.width, bmp?.height) {
@@ -648,6 +671,25 @@ private fun FullscreenPdfViewer(
                         }
                     }
 
+                    val visibleRequest = if (page == pagerState.currentPage && scaleAnim.value > 1.01f) {
+                        PdfViewportRequest(page, vw, vh, scaleAnim.value, offsetAnim.value)
+                    } else null
+                    var sharpTile by remember(doc, page) { mutableStateOf<Pair<PdfViewportRequest, PdfViewportTile>?>(null) }
+                    LaunchedEffect(doc, visibleRequest) {
+                        sharpTile = null
+                        val request = visibleRequest ?: return@LaunchedEffect
+                        // While the user pans/zooms, the existing preview moves instantly.
+                        // Render a sharp tile only when the viewport settles.
+                        delay(100)
+                        try {
+                            doc?.renderVisible(request)?.let { sharpTile = request to it }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.d("PdfViewer", "Viewport render failed", e)
+                        }
+                    }
+
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -683,12 +725,24 @@ private fun FullscreenPdfViewer(
                             pageIndex = page,
                             viewportW = vw,
                             viewportH = vh,
-                            scaleForQuality = scaleAnim.value,
                             colorMode = colorMode,
                             darkModeActive = pdfDarkMode,
                             onPageAspect = { aspect -> pageFitHeight = minOf(vh.toFloat(), vw / aspect) },
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+                    val tile = sharpTile?.takeIf { it.first == visibleRequest }?.second
+                    if (tile != null) {
+                        val filter = remember(colorMode, pdfDarkMode) {
+                            if (pdfDarkMode) PdfColorMatrix.forMode(colorMode)?.let { ColorFilter.colorMatrix(it) } else null
+                        }
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawImage(
+                                image = tile.bitmap.asImageBitmap(),
+                                topLeft = Offset(tile.left.toFloat(), tile.top.toFloat()),
+                                colorFilter = filter
+                            )
+                        }
                     }
                 }
             }
@@ -701,12 +755,3 @@ private fun FullscreenPdfViewer(
     }
 }
 
-private fun bucket(scale: Float): Float = when {
-    scale < 1.25f -> 1f
-    scale < 1.75f -> 1.5f
-    scale < 2.25f -> 2f
-    scale < 2.75f -> 2.5f
-    scale < 3.25f -> 3f
-    scale < 3.75f -> 3.5f
-    else -> 4f
-}
