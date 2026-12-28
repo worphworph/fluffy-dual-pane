@@ -88,6 +88,10 @@ android {
         }
     }
 
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+    }
+
     buildFeatures {
         viewBinding = true
         buildConfig = true
@@ -113,6 +117,15 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
+    // Optional PDFium viewer; instantiated only when selected in Settings.
+    implementation("com.infomaniak.pdfview:android-pdfview:3.2.18")
+    implementation("com.infomaniak.pdfiumandroid:pdfiumandroid:1.9.12")
+    // Optional ebook reader, loaded only when its activity starts.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("androidx.fragment:fragment-ktx:1.9.0")
+    implementation("org.readium.kotlin-toolkit:readium-shared:3.4.0")
+    implementation("org.readium.kotlin-toolkit:readium-streamer:3.4.0")
+    implementation("org.readium.kotlin-toolkit:readium-navigator:3.4.0")
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

@@ -234,6 +234,11 @@
         </activity>
 
         <activity
+            android:name=".ui.viewers.ebook.EbookReaderActivity"
+            android:label="@string/setting_enable_ebook_reader"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.viewers.PdfViewerActivity"
             android:configChanges="orientation|screenSize"
             android:label="PDF Viewer"

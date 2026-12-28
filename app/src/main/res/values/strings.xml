@@ -470,4 +470,22 @@
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
     <string name="drive_authorization_not_granted">Google did not grant Drive access. Authorization was declined or could not be completed.</string>
+    <string name="setting_pdfium_viewer">Alternative PDF reader (PDFium)</string>
+    <string name="setting_pdfium_viewer_desc">Use PDFium for PDF files, with text search and contents. The Android reader remains the default.</string>
+    <string name="pdf_find">Find text</string>
+    <string name="pdf_outline">Table of contents</string>
+    <string name="pdf_outline_empty">No table of contents</string>
+    <string name="pdf_find_empty">No matching pages</string>
+    <string name="pdf_find_page">Page %1$d</string>
+    <string name="setting_enable_ebook_reader">E-book reader (EPUB/CBZ)</string>
+    <string name="setting_enable_ebook_reader_desc">Open EPUB and CBZ in the optional built-in reader; other file viewers are unchanged.</string>
+    <string name="ebook_loading">Opening e-book…</string>
+    <string name="ebook_error">Could not open or read this e-book.</string>
+    <string name="ebook_previous">Previous</string>
+    <string name="ebook_next">Next</string>
+    <string name="ebook_contents">Contents</string>
+    <string name="ebook_smaller">Text −</string>
+    <string name="ebook_larger">Text +</string>
+    <string name="ebook_search">Search</string>
+    <string name="ebook_no_results">No matches found.</string>
 </resources>

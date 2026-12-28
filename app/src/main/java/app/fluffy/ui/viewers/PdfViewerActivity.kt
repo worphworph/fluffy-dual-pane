@@ -136,17 +136,17 @@ class PdfViewerActivity : ComponentActivity(), KoinComponent {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
         setContent {
-            val s = settings.settingsFlow.collectAsState(initial = AppSettings()).value
+            val s = settings.settingsFlow.collectAsState(initial = null).value ?: return@setContent
             val coroutineScope = rememberCoroutineScope()
             AppTheme(settings = s) {
-                FullscreenPdfViewer(
-                    uri = inputUri,
-                    appSettings = s,
-                    onColorModeChange = { mode ->
-                        coroutineScope.launch { settings.updateSettings { it.copy(pdfColorMode = mode) } }
-                    },
-                    onClose = { finish() }
-                )
+                val onColorModeChange: (PdfColorMode) -> Unit = { mode ->
+                    coroutineScope.launch { settings.updateSettings { it.copy(pdfColorMode = mode) } }
+                }
+                if (s.usePdfiumViewer) {
+                    PdfiumViewer(inputUri, s, onColorModeChange, onClose = { finish() })
+                } else {
+                    FullscreenPdfViewer(inputUri, s, onColorModeChange, onClose = { finish() })
+                }
             }
         }
     }
