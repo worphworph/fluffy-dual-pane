@@ -369,10 +369,13 @@ internal fun PdfiumViewer(
                                 .zoom(1f, calibratedZoom, 5f)
                                 .useBestQuality(false)
                                 .onLoad { count ->
+                                    // PDFView defaults to 0.93; keep Fluffy's calibrated 100%.
+                                    zoomTo(zoomTarget)
                                     pageCount = count
-                                    pageAnchorX = currentXOffset
+                                    post { if (view === this) pageAnchorX = currentXOffset }
                                 }
                                 .onPageChange { page, count ->
+                                    if (page != currentPage) pageAnchorX = currentXOffset
                                     currentPage = page
                                     pageCount = count
                                 }
