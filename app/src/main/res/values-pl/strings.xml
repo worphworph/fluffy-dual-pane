@@ -393,4 +393,7 @@
     <string name="exit_app">Wyjdź z aplikacji</string>
     <string name="pdf_zoom_level">Powiększenie: %1$d%%</string>
     <string name="playback_loop">Zapętlanie odtwarzania</string>
+    <string name="quick_remove_shortcut">Usuń skrót</string>
+    <string name="quick_remove_bookmark">Usuń zakładkę</string>
+    <string name="quick_move_tile">Przesuń</string>
 </resources>
