@@ -337,6 +337,7 @@ fun FileListRow(
     val rowInteraction = remember { MutableInteractionSource() }
     val rowSelected = paneRole != PaneRole.SINGLE && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
+    val focusFillColor = colorScheme.onSurface
     val rowBackground = when {
         rowSelected && rowFocused -> lerp(selectionGreen, colorScheme.onSurface, 0.18f)
         rowSelected -> selectionGreen
@@ -406,7 +407,7 @@ fun FileListRow(
                                 moving.bottom > bounds.top && moving.top < bounds.bottom) {
                                 clipRect {
                                     drawRoundRect(
-                                        color = colorScheme.onSurface.copy(alpha = if (rowSelected) 0.18f else 0.23f),
+                                        color = focusFillColor.copy(alpha = if (rowSelected) 0.18f else 0.23f),
                                         topLeft = Offset(moving.left - bounds.left, moving.top - bounds.top),
                                         size = Size(moving.width.coerceAtLeast(0f), moving.height.coerceAtLeast(0f)),
                                         cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
