@@ -27,8 +27,8 @@ android {
         applicationId = "com.worphworph.fluffy.dualpane"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1058
-        versionName = "4.7.4-dual8"
+        versionCode = 1059
+        versionName = "4.7.4-dual9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -195,7 +195,7 @@ dependencies {
     implementation(libs.zstd.jni)
 
     // Google Drive authorization (optional, only on explicit user action)
-    implementation("com.google.android.gms:play-services-auth:22.0.0")
+    implementation("com.google.zxing:core:3.5.3")
 
     // Remote protocols
     implementation(libs.jsch)

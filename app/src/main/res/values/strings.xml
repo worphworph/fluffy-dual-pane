@@ -468,7 +468,7 @@
     <string name="drive_disconnect">Disconnect</string>
     <string name="drive_close">Close</string>
     <string name="setting_google_drive">Google Drive</string>
-    <string name="setting_google_drive_desc">Choose and access explicitly authorized Drive files.</string>
+    <string name="setting_google_drive_desc">Connect and access your private Google Drive.</string>
     <string name="drive_authorization_not_granted">Google did not grant Drive access. Authorization was declined or could not be completed.</string>
     <string name="setting_pdfium_viewer">Alternative PDF reader (PDFium)</string>
     <string name="setting_pdfium_viewer_desc">Use PDFium for PDF files, with text search and contents. The Android reader remains the default.</string>
@@ -493,4 +493,9 @@
     <string name="drive_back">Back to previous folder</string>
     <string name="drive_empty_folder">No authorized files in this folder. Select its files individually in Google Picker.</string>
     <string name="drive_all_granted">All authorized items</string>
+    <string name="drive_private_connect">Connect Google Drive</string>
+    <string name="drive_private_description">Connect your private Google Drive using a browser.</string>
+    <string name="drive_private_scan">Scan the QR code on your phone, or open your browser and approve access.</string>
+    <string name="drive_private_browser">Open browser</string>
+    <string name="drive_private_connected">Connected. Open the system folder picker and select Google Drive (Fluffy). Add that folder to Quick access if desired.</string>
 </resources>

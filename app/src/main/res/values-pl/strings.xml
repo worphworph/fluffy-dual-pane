@@ -412,7 +412,7 @@
     <string name="drive_disconnect">Rozłącz</string>
     <string name="drive_close">Zamknij</string>
     <string name="setting_google_drive">Google Drive</string>
-    <string name="setting_google_drive_desc">Wybieraj i zapisuj udostępnione pliki z Dysku Google.</string>
+    <string name="setting_google_drive_desc">Połącz prywatny Dysk Google i przeglądaj jego katalogi.</string>
     <string name="drive_authorization_not_granted">Google nie przyznał dostępu do Dysku. Autoryzacja została odrzucona lub nie powiodła się.</string>
     <string name="setting_pdfium_viewer">Alternatywny czytnik PDF (PDFium)</string>
     <string name="setting_pdfium_viewer_desc">Używaj PDFium z wyszukiwaniem tekstu i spisem treści. Domyślny jest czytnik Androida.</string>
@@ -437,4 +437,9 @@
     <string name="drive_back">Wróć do poprzedniego folderu</string>
     <string name="drive_empty_folder">Brak udostępnionych plików w tym folderze. Wybierz je osobno w Google Picker.</string>
     <string name="drive_all_granted">Wszystkie udostępnione pozycje</string>
+    <string name="drive_private_connect">Połącz Google Drive</string>
+    <string name="drive_private_description">Połącz prywatny Dysk Google przez przeglądarkę.</string>
+    <string name="drive_private_scan">Zeskanuj kod QR telefonem lub otwórz przeglądarkę i zatwierdź dostęp.</string>
+    <string name="drive_private_browser">Otwórz przeglądarkę</string>
+    <string name="drive_private_connected">Połączono. W systemowym wyborze folderu wybierz Google Drive (Fluffy). Wybrany folder możesz dodać do Szybkiego dostępu.</string>
 </resources>
