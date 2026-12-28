@@ -446,4 +446,5 @@
     <string name="pin_quick_access">Pin to Quick Access</string>
     <string name="unpin_quick_access">Unpin from Quick Access</string>
     <string name="remove_bookmark_prompt">Remove bookmark %1$s? Files will not be deleted.</string>
+    <string name="exit_app">Exit app</string>
 </resources>

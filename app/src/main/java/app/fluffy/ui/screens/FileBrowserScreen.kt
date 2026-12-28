@@ -270,6 +270,7 @@ fun FileBrowserScreen(
     toolbarFirstFocus: FocusRequester? = null,
     toolbarLastFocus: FocusRequester? = null,
     onCrossToolbar: () -> Unit = {},
+    onExitApp: (() -> Unit)? = null,
 ) {
     val shellIo: ShellIo = koinInject()
     val safIo: app.fluffy.io.SafIo = koinInject()
@@ -789,6 +790,13 @@ fun FileBrowserScreen(
                                             overflowMenuExpanded = false
                                             onPickRoot?.invoke()
                                         }
+                                    )
+                                }
+                                if (onExitApp != null && !pickFolderMode && !isPickerMode && !isTreePickMode && !isCreateDocumentMode) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.exit_app)) },
+                                        leadingIcon = { Icon(Icons.Default.Close, null) },
+                                        onClick = { overflowMenuExpanded = false; onExitApp.invoke() }
                                     )
                                 }
                             }

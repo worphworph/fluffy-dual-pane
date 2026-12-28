@@ -494,6 +494,7 @@ class MainActivity : AppCompatActivity() {
                                         paneRole = paneRole,
                                         onSwitchPane = switchPane,
                                         paneContentFocus = contentFocus,
+                                        onExitApp = if (!isPickerMode && !isTreePickMode && !isCreateDocumentMode) ({ finish() }) else null,
                                         listFocusMotion = if (paneRole == PaneRole.SINGLE) null else listFocusMotion,
                                         toolbarSessionOpen = toolbarSessionOpen,
                                         onToolbarSessionChanged = { toolbarSessionOpen = it },
