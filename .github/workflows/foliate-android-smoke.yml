@@ -61,8 +61,19 @@ jobs:
           ldconfig -p | grep 'libpulse.so.0'
           emulator -version
           emulator -accel-check
-          echo no | avdmanager create avd --force --name foliate-neutral --package "$IMAGE"
-          emulator -list-avds
+          # Both tools must use the exact same AVD registry and config path.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/foliate-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          unset ANDROID_SDK_HOME
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
+          avdmanager list device -c
+          avdmanager create avd --force --name foliate-neutral --package "$IMAGE" --abi x86_64 --device pixel_6 --path "$ANDROID_AVD_HOME/foliate-neutral.avd" </dev/null
+          test -f "$ANDROID_AVD_HOME/foliate-neutral.ini"
+          test -f "$ANDROID_AVD_HOME/foliate-neutral.avd/config.ini"
+          grep -E '^(abi.type|image.sysdir.1|hw.cpu.arch)=' "$ANDROID_AVD_HOME/foliate-neutral.avd/config.ini"
+          emulator -list-avds | grep -x foliate-neutral
           timeout 10 adb start-server
           nohup emulator -avd foliate-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 </dev/null > "$LOG" 2>&1 &
           EPID=$!
