@@ -2,6 +2,15 @@
 
 package app.fluffy.ui.components
 
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.onFocusChanged
@@ -289,6 +298,7 @@ fun FileListRow(
     onSwitchPane: () -> Unit = {},
     onContextMenu: (() -> Unit)? = null,
     rowFocusRequester: FocusRequester? = null,
+    listFocusMotion: ListFocusMotion? = null,
     onRowFocused: () -> Unit = {},
     blockUp: Boolean = false,
     blockDown: Boolean = false,
@@ -319,6 +329,11 @@ fun FileListRow(
     var longTriggered by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
     var rowFocused by remember { mutableStateOf(false) }
+    val motionOwner = remember { Any() }
+    var focusBounds by remember { mutableStateOf<Rect?>(null) }
+    DisposableEffect(listFocusMotion, motionOwner) {
+        onDispose { listFocusMotion?.blur(motionOwner) }
+    }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowSelected = paneRole != PaneRole.SINGLE && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
@@ -332,7 +347,11 @@ fun FileListRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { rowFocused = it.hasFocus }
+                .onFocusChanged {
+                    rowFocused = it.hasFocus
+                    if (it.hasFocus) focusBounds?.let { bounds -> listFocusMotion?.focus(motionOwner, bounds) }
+                    else listFocusMotion?.blur(motionOwner)
+                }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
@@ -372,7 +391,29 @@ fun FileListRow(
                 }
                 .then(if (isDual) Modifier
                     .padding(horizontal = 1.dp, vertical = 1.dp)
-                    .background(rowBackground, RoundedCornerShape(6.dp))
+                    .background(if (listFocusMotion == null) rowBackground else if (rowSelected) selectionGreen else Color.Transparent, RoundedCornerShape(6.dp))
+                    .then(if (listFocusMotion != null) Modifier
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInRoot()
+                            focusBounds = bounds
+                            if (rowFocused) listFocusMotion.focus(motionOwner, bounds)
+                        }
+                        .drawBehind {
+                            val bounds = focusBounds
+                            val moving = listFocusMotion.current
+                            if (bounds != null && moving != null &&
+                                moving.right > bounds.left && moving.left < bounds.right &&
+                                moving.bottom > bounds.top && moving.top < bounds.bottom) {
+                                clipRect {
+                                    drawRoundRect(
+                                        color = colorScheme.onSurface.copy(alpha = if (rowSelected) 0.18f else 0.23f),
+                                        topLeft = Offset(moving.left - bounds.left, moving.top - bounds.top),
+                                        size = Size(moving.width.coerceAtLeast(0f), moving.height.coerceAtLeast(0f)),
+                                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                                    )
+                                }
+                            }
+                        } else Modifier)
                     .semantics { this.selected = selected }
                 else Modifier)
                 .padding(horizontal = if (isDual) 14.dp else 12.dp, vertical = 12.dp),

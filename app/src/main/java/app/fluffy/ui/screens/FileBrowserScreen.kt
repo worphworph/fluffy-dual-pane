@@ -1,5 +1,7 @@
 package app.fluffy.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import app.fluffy.ui.components.ListFocusMotion
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
@@ -262,6 +264,7 @@ fun FileBrowserScreen(
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     paneContentFocus: FocusRequester? = null,
+    listFocusMotion: ListFocusMotion? = null,
     toolbarSessionOpen: Boolean = false,
     onToolbarSessionChanged: (Boolean) -> Unit = {},
     toolbarFirstFocus: FocusRequester? = null,
@@ -1080,6 +1083,7 @@ fun FileBrowserScreen(
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
+                    listFocusMotion = listFocusMotion,
                     onRowFocused = { lastListFocus = entryFocus; if (toolbarSessionOpen) onToolbarSessionChanged(false) },
                     blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
                         isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
@@ -2440,9 +2444,13 @@ fun AnimatedListCard(
 private fun Modifier.dualIconFocus(enabled: Boolean): Modifier {
     var focused by remember { mutableStateOf(false) }
     if (!enabled) return this
+    val fill by animateColorAsState(
+        targetValue = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f) else Color.Transparent,
+        animationSpec = tween(125), label = "toolbar-focus"
+    )
     return this.onFocusChanged { focused = it.isFocused }
         .background(
-            color = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f) else Color.Transparent,
+            color = fill,
             shape = RoundedCornerShape(6.dp)
         )
 }
