@@ -2,6 +2,7 @@
 
 package app.fluffy.ui.components
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -316,11 +317,21 @@ fun FileListRow(
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var longTriggered by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
-    val selectedColor = if (paneRole == PaneRole.SOURCE && selected) colorScheme.primary.copy(alpha = 0.40f) else Color.Transparent
+    var rowFocused by remember { mutableStateOf(false) }
+    val rowInteraction = remember { MutableInteractionSource() }
+    val rowSelected = paneRole == PaneRole.SOURCE && selected
+    val strongSelection = isDual && rowFocused && rowSelected
+    val rowBackground = when {
+        strongSelection -> colorScheme.primary
+        rowSelected -> colorScheme.primary.copy(alpha = 0.40f)
+        rowFocused -> colorScheme.onSurface.copy(alpha = 0.23f)
+        else -> Color.Transparent
+    }
     AnimatedListCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { rowFocused = it.hasFocus }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
@@ -358,10 +369,11 @@ fun FileListRow(
                     }
                 }
                 .then(if (isDual) Modifier
-                    .background(selectedColor, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .background(rowBackground, RoundedCornerShape(6.dp))
                     .semantics { this.selected = selected }
                 else Modifier)
-                .padding(12.dp),
+                .padding(horizontal = if (isDual) 8.dp else 12.dp, vertical = if (isDual) 10.dp else 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -372,7 +384,8 @@ fun FileListRow(
                     .onFocusChanged { if (it.isFocused) onRowFocused() }
                     .focusable()
                     .semantics { role = Role.Button }
-.clickable { openItem() }
+                    .then(if (isDual) Modifier.clickable(interactionSource = rowInteraction, indication = null, onClick = ::openItem)
+                        else Modifier.clickable { openItem() })
                     .focusProperties {
                         if (blockUp) up = FocusRequester.Cancel
                         if (blockDown) down = FocusRequester.Cancel
@@ -392,6 +405,7 @@ fun FileListRow(
                     Text(
                         model.name,
                         style = typography.bodyLarge,
+                        color = if (strongSelection) colorScheme.onPrimary else Color.Unspecified,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -412,7 +426,7 @@ fun FileListRow(
                     Text(
                         subtitleText,
                         style = typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
+                        color = if (strongSelection) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
