@@ -1,10 +1,11 @@
 // Fluffy wrapper around pinned foliate-js, local source only; no native JS bridge.
 import './foliate/view.js'
+import { openFoliateBook, ReaderStartupError } from './reader-startup.js'
 
 const view = document.createElement('foliate-view')
 document.body.append(view)
 let revision = 0
-const state = { ready: false, error: '', cfi: '', progress: 0, label: '', toc: [], fixed: false,
+const state = { ready: false, error: '', phase: 'engine', failure: '', cfi: '', progress: 0, label: '', toc: [], fixed: false,
   searchable: false, busy: false, results: [], searchDone: false }
 let searchGeneration = 0
 let turnBusy = false
@@ -50,19 +51,21 @@ view.addEventListener('relocate', event => {
 
 async function open(name, size, type, lastLocation, scale, dark) {
     try {
-        await view.open(new RangeFile(name.toLowerCase(), size, type))
-        state.fixed = view.isFixedLayout
-        state.searchable = !!view.book.sections?.some(section => typeof section.createDocument === 'function')
-        state.toc = flatten(view.book.toc)
-        if (!state.toc.length) state.toc = (view.book.sections ?? []).map((_, index) =>
-            ({ label: String(index + 1), target: '#index:' + index, depth: 0 }))
-        style(scale, dark)
-        try { await view.init({ lastLocation: lastLocation || undefined }) }
-        catch (_) { await view.init({}) }
+        await openFoliateBook(view, new RangeFile(name.toLowerCase(), size, type), lastLocation, () => {
+            state.fixed = view.isFixedLayout
+            state.searchable = !!view.book.sections?.some(section => typeof section.createDocument === 'function')
+            state.toc = flatten(view.book.toc)
+            if (!state.toc.length) state.toc = (view.book.sections ?? []).map((_, index) =>
+                ({ label: String(index + 1), target: '#index:' + index, depth: 0 }))
+            style(scale, dark)
+        }, phase => { state.phase = phase; changed() })
         state.ready = true
+        state.phase = 'ready'
     } catch (error) {
-        // Do not expose source paths or book contents in the error UI.
+        // Only fixed internal categories; no source paths, titles or book contents.
+        state.failure = error instanceof ReaderStartupError ? error.code : state.phase === 'reading' ? 'read_failed' : 'page_unavailable'
         state.error = 'open_failed'
+        state.phase = 'failed'
     }
     changed()
 }

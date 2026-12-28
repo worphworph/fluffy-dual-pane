@@ -88,18 +88,26 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('part', 'filter')
         this.#root.append(element)
         if (!src) return { blank: true, element, iframe }
-        return new Promise(resolve => {
-            iframe.addEventListener('load', () => {
-                const doc = iframe.contentDocument
-                this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
-                const { width, height } = getViewport(doc, this.defaultViewport)
-                resolve({
-                    element, iframe,
-                    width: parseFloat(width),
-                    height: parseFloat(height),
-                    onZoom,
-                })
-            }, { once: true })
+        return new Promise((resolve, reject) => {
+            const onLoad = () => {
+                cleanup()
+                try {
+                    const doc = iframe.contentDocument
+                    if (!doc?.documentElement || doc.URL === 'about:blank') throw new Error('Reader document unavailable')
+                    this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
+                    const { width, height } = getViewport(doc, this.defaultViewport)
+                    resolve({ element, iframe, width: parseFloat(width), height: parseFloat(height), onZoom })
+                } catch (error) { reject(error) }
+            }
+            const onError = () => { cleanup(); reject(new Error('Reader frame failed')) }
+            const timer = setTimeout(onError, 15000)
+            const cleanup = () => {
+                clearTimeout(timer)
+                iframe.removeEventListener('load', onLoad)
+                iframe.removeEventListener('error', onError)
+            }
+            iframe.addEventListener('load', onLoad, { once: true })
+            iframe.addEventListener('error', onError, { once: true })
             iframe.src = src
         })
     }

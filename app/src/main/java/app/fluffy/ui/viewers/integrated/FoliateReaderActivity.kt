@@ -7,8 +7,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.webkit.CookieManager
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -46,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +81,7 @@ import java.security.MessageDigest
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -92,6 +98,7 @@ private val trustedAssets = setOf(
         "reader.html",
         "reader.css",
         "reader.js",
+        "reader-startup.js",
         "foliate/view.js",
         "foliate/epubcfi.js",
         "foliate/progress.js",
@@ -115,6 +122,8 @@ private data class FoliateState(
     val revision: Int = -1,
     val ready: Boolean = false,
     val error: String = "",
+    val phase: String = "",
+    val failure: String = "",
     val cfi: String = "",
     val progress: Double = 0.0,
     val label: String = "",
@@ -128,8 +137,8 @@ private data class FoliateState(
     companion object {
         fun parse(obj: JSONObject) = FoliateState(
             revision = obj.optInt("revision", -1), ready = obj.optBoolean("ready"),
-            error = obj.optString("error"), cfi = obj.optString("cfi"),
-            progress = obj.optDouble("progress", 0.0).coerceIn(0.0, 1.0), label = obj.optString("label"),
+            error = obj.optString("error"), phase = obj.optString("phase"), failure = obj.optString("failure"), cfi = obj.optString("cfi"),
+            progress = obj.optDouble("progress", 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0, label = obj.optString("label"),
             toc = entries(obj.optJSONArray("toc")), searchable = obj.optBoolean("searchable"), fixed = obj.optBoolean("fixed"),
             busy = obj.optBoolean("busy"), searchDone = obj.optBoolean("searchDone"),
             results = entries(obj.optJSONArray("results"))
@@ -150,8 +159,15 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     private val prefs by lazy { getSharedPreferences("integrated_foliate", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private val toolbarFocus = FocusRequester()
+    private val failureFocus = FocusRequester()
     private var source by mutableStateOf<FoliateBookSource?>(null)
     private var openFailed by mutableStateOf(false)
+    private var startupReason by mutableStateOf("")
+    private var prepareJob: Job? = null
+    private var startupPhase = ""
+    private var diagnosticEvents = 0
+    private val sourceDeadline = Runnable { failStartup("source_timeout"); prepareJob?.cancel() }
+    private val engineDeadline = Runnable { failStartup("engine_timeout") }
     private var state by mutableStateOf(FoliateState())
     private var webView: WebView? = null
     private var active = false
@@ -187,29 +203,60 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
             initialDark = darkMode
             AppTheme(settings = appSettings, darkTheme = darkMode) { ReaderScreen(darkMode) }
         }
-        lifecycleScope.launch {
+        traceStartup("source_preparing")
+        handler.postDelayed(sourceDeadline, 45_000L)
+        prepareJob = lifecycleScope.launch {
             var prepared: FoliateBookSource? = null
             try {
                 withContext(Dispatchers.IO) { prepared = FoliateBookSource.open(this@FoliateReaderActivity, uri) }
+                handler.removeCallbacks(sourceDeadline)
+                if (openFailed || isFinishing || isDestroyed) return@launch
                 source = prepared
                 prepared = null
+                traceStartup("source_ready")
+                handler.postDelayed(engineDeadline, 30_000L)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                openFailed = true
-            } finally { prepared?.close() }
+                failStartup("source_failed")
+            } finally { handler.removeCallbacks(sourceDeadline); prepared?.close() }
         }
+    }
+
+    private fun traceStartup(stage: String) {
+        if (diagnosticEvents++ < 20) Log.i("FluffyFoliate", "stage=$stage")
+    }
+
+    private fun failStartup(reason: String) {
+        if (state.ready || openFailed) return
+        startupReason = when (reason) {
+            "source_failed", "source_timeout", "engine_unavailable", "engine_timeout", "read_timeout",
+            "read_failed", "no_section", "page_timeout", "page_unavailable" -> reason
+            else -> "page_unavailable"
+        }
+        openFailed = true
+        handler.removeCallbacks(sourceDeadline)
+        handler.removeCallbacks(engineDeadline)
+        handler.removeCallbacks(tick)
+        traceStartup("failed_$startupReason")
     }
 
     private val tick = object : Runnable {
         override fun run() {
             val view = webView ?: return
-            if (!active) return
+            if (!active || openFailed) return
             view.evaluateJavascript("window.fluffyReader ? window.fluffyReader.snapshot(${state.revision}) : null") { raw ->
                 if (webView !== view || !active || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
                 runCatching {
                     val json = JSONTokener(raw).nextValue() as? String ?: return@runCatching
                     state = FoliateState.parse(JSONObject(json))
+                    val phase = state.phase
+                    if (phase in setOf("engine","reading","first_page","ready","failed") && phase != startupPhase) {
+                        startupPhase = phase
+                        traceStartup(phase)
+                    }
+                    if (state.error == "open_failed") failStartup(state.failure)
+                    if (state.ready) handler.removeCallbacks(engineDeadline)
                     if (state.ready && state.cfi.isNotBlank() && state.cfi != lastSavedCfi) {
                         lastSavedCfi = state.cfi
                         prefs.edit().putString(progressKey, state.cfi).apply()
@@ -222,7 +269,7 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
 
     private fun startPoll() {
         handler.removeCallbacks(tick)
-        if (active && webView != null) handler.post(tick)
+        if (active && !openFailed && webView != null) handler.post(tick)
     }
     private fun runJs(command: String) {
         webView?.evaluateJavascript("if(window.fluffyReader){window.fluffyReader.$command}", null)
@@ -287,8 +334,26 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         this.settings.setSupportMultipleWindows(false)
         this.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-        isFocusable = true
-        isFocusableInTouchMode = true
+        // The loading WebView must not take D-pad focus before real document content is ready.
+        isFocusable = false
+        isFocusableInTouchMode = false
+        webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                if (!state.ready && diagnosticEvents < 20 && message.messageLevel() in setOf(ConsoleMessage.MessageLevel.ERROR, ConsoleMessage.MessageLevel.WARNING)) {
+                    val text = message.message().lowercase()
+                    val category = when {
+                        "content security policy" in text || "refused to" in text -> "console_csp"
+                        "typeerror" in text -> "console_typeerror"
+                        "referenceerror" in text -> "console_referenceerror"
+                        "syntaxerror" in text -> "console_syntaxerror"
+                        "fetch" in text || "resource" in text -> "console_resource"
+                        else -> "console_other"
+                    }
+                    traceStartup(category)
+                }
+                return true // Never log raw book text, source addresses, or saved locations.
+            }
+        }
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 localRequest(request, book)
@@ -300,22 +365,7 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 startEngine(view, book)
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                if (request.isForMainFrame) openFailed = true
-            }
-        }
-        setOnKeyListener { _, code, event ->
-            when (code) {
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        when (code) {
-                            KeyEvent.KEYCODE_DPAD_LEFT -> turn(-1)
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> turn(1)
-                            else -> runCatching { toolbarFocus.requestFocus() }
-                        }
-                    }
-                    true
-                }
-                else -> false
+                if (request.isForMainFrame) failStartup("engine_unavailable")
             }
         }
         loadUrl(ENTRY_URL)
@@ -323,18 +373,18 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     }
 
     private fun startEngine(view: WebView, book: FoliateBookSource, attempt: Int = 0) {
-        if (webView !== view || started) return
+        if (webView !== view || started || openFailed) return
         view.evaluateJavascript("typeof window.fluffyReader === 'object'") { ready ->
-            if (webView !== view || started) return@evaluateJavascript
+            if (webView !== view || started || openFailed) return@evaluateJavascript
             if (ready == "true") {
                 started = true
+                traceStartup("engine_ready")
                 val args = listOf(JSONObject.quote(fileName), book.size.toString(), JSONObject.quote(sourceMime()),
                     JSONObject.quote(lastSavedCfi), scale.toString(), initialDark.toString()).joinToString(",")
                 runJs("open($args)")
-                view.requestFocus()
-            } else if (attempt < 20) {
+            } else if (attempt < 60) {
                 handler.postDelayed({ startEngine(view, book, attempt + 1) }, 150)
-            } else openFailed = true
+            } else failStartup("engine_unavailable")
         }
     }
 
@@ -366,11 +416,23 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         var outlineOpen by remember { mutableStateOf(false) }
         var searchOpen by remember { mutableStateOf(false) }
         val failed = openFailed || state.error == "open_failed"
+        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { toolbarFocus.requestFocus() } }
+        LaunchedEffect(state.ready) {
+            if (state.ready) {
+                webView?.isFocusable = true
+                webView?.isFocusableInTouchMode = true
+                if (!menuOpen && !bookmarkOpen && !outlineOpen && !searchOpen) webView?.requestFocus()
+            }
+        }
+        LaunchedEffect(failed) {
+            if (failed) { withFrameNanos { }; runCatching { failureFocus.requestFocus() } }
+        }
         Scaffold(topBar = {
             TopAppBar(
                 modifier = Modifier.onPreviewKeyEvent { e ->
                     if (e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
-                        webView?.requestFocus()
+                        if (failed) runCatching { failureFocus.requestFocus() }
+                        else if (state.ready) webView?.requestFocus()
                         true
                     } else e.key == Key.DirectionDown && e.type == KeyEventType.KeyUp
                 },
@@ -416,10 +478,17 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 if (failed) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.ebook_error))
-                        if (fileName.endsWith(".epub", true) || fileName.endsWith(".cbz", true)) {
-                            Button(onClick = ::fallback) { Text(stringResource(R.string.reader_use_fallback)) }
+                        Text(stringResource(when (startupReason) {
+                            "source_failed", "source_timeout" -> R.string.reader_startup_source_error
+                            "engine_unavailable", "engine_timeout" -> R.string.reader_startup_engine_error
+                            "read_failed", "read_timeout", "no_section" -> R.string.reader_startup_book_error
+                            else -> R.string.reader_startup_page_error
+                        }))
+                        val hasFallback = fileName.endsWith(".epub", true) || fileName.endsWith(".cbz", true)
+                        if (hasFallback) {
+                            Button(onClick = ::fallback, modifier = Modifier.focusRequester(failureFocus)) { Text(stringResource(R.string.reader_use_fallback)) }
                         }
-                        TextButton(onClick = { finish() }) { Text(stringResource(R.string.close)) }
+                        TextButton(onClick = { finish() }, modifier = if (hasFallback) Modifier else Modifier.focusRequester(failureFocus)) { Text(stringResource(R.string.close)) }
                     }
                 } else if (!state.ready) CircularWavyProgressIndicator()
             }
@@ -462,6 +531,19 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (state.ready && webView?.hasFocus() == true && event.keyCode in setOf(
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP)) {
+            if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> turn(-1)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> turn(1)
+                KeyEvent.KEYCODE_DPAD_UP -> runCatching { toolbarFocus.requestFocus() }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onResume() {
         super.onResume()
         active = true
@@ -477,6 +559,9 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     override fun onDestroy() {
         active = false
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(sourceDeadline)
+        handler.removeCallbacks(engineDeadline)
+        prepareJob?.cancel()
         webView?.let(::disposeWebView)
         source?.close()
         source = null
