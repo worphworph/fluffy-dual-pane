@@ -2,6 +2,13 @@
 
 package app.fluffy.ui.components
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.border
 import android.content.Context
 import android.net.Uri
 import android.view.KeyEvent
@@ -301,10 +308,17 @@ fun FileListRow(
         }
     }
 
+    val holdScope = rememberCoroutineScope()
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+    var longTriggered by remember { mutableStateOf(false) }
+    var rowFocused by remember { mutableStateOf(false) }
+    val isDual = paneRole != PaneRole.SINGLE
+    val selectedColor = if (paneRole == PaneRole.SOURCE && selected) colorScheme.secondaryContainer else Color.Transparent
     AnimatedListCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { rowFocused = it.hasFocus }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
@@ -312,8 +326,19 @@ fun FileListRow(
                     val center = key.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
                     when {
                         onContextMenu != null && center -> {
-                            if (event.type == KeyEventType.KeyUp && !key.isCanceled) {
-                                if (key.eventTime - key.downTime >= 450L) onContextMenu() else openItem()
+                            if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
+                                holdJob?.cancel()
+                                longTriggered = false
+                                holdJob = holdScope.launch {
+                                    delay(450L)
+                                    longTriggered = true
+                                    onContextMenu()
+                                }
+                            } else if (event.type == KeyEventType.KeyUp) {
+                                holdJob?.cancel()
+                                holdJob = null
+                                if (!longTriggered && !key.isCanceled) openItem()
+                                longTriggered = false
                             }
                             true
                         }
@@ -329,6 +354,11 @@ fun FileListRow(
                         else -> false
                     }
                 }
+                .then(if (isDual) Modifier
+                    .background(selectedColor, RoundedCornerShape(8.dp))
+                    .border(if (rowFocused) 2.dp else 0.dp, if (rowFocused) colorScheme.primary else Color.Transparent, RoundedCornerShape(8.dp))
+                    .semantics { this.selected = selected }
+                else Modifier)
                 .padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -400,20 +430,16 @@ fun FileListRow(
                 }
             }
 
-            if (paneRole != PaneRole.TARGET) {
+            if (paneRole == PaneRole.SINGLE) {
                 Checkbox(
                     checked = selected,
                     onCheckedChange = { onToggleSelect(it) },
-                    modifier = if (paneRole == PaneRole.SOURCE) {
-                        Modifier.focusProperties { canFocus = false }.semantics { role = Role.Checkbox }
-                    } else {
-                        Modifier.focusRequester(cbFR)
+                    modifier = Modifier.focusRequester(cbFR)
                             .focusable()
                             .semantics { role = Role.Checkbox }
                             .focusProperties {
                                 left = if (model.isArchive && onExtractHere != null) rightFR else mainFR
                             }
-                    }
                 )
             }
         }

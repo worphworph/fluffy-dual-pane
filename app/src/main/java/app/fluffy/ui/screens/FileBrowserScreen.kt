@@ -1,5 +1,13 @@
 package app.fluffy.ui.screens
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -43,6 +51,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Check
@@ -1036,7 +1045,9 @@ fun FileBrowserScreen(
                         onBack = onBack,
                         canUp = canUp,
                         onShowQuickAccess = onShowQuickAccess,
-                        panelModifier = contentFocusModifier
+                        panelModifier = contentFocusModifier,
+                        message = if (paneRole != PaneRole.SINGLE && currentDirUri != null)
+                            stringResource(R.string.no_visible_files) else stringResource(R.string.this_folder_is_empty_or_inaccessible)
                     )
                 } else if (visibleCount == 0) {
                     NoSearchResultsView(
@@ -1214,28 +1225,28 @@ fun FileBrowserScreen(
     if (showFileContext && contextTargets.isNotEmpty()) {
         val targets = contextTargets
         val contextFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { runCatching { contextFocus.requestFocus() } }
+        var suppressOpeningRelease by remember { mutableStateOf(true) }
         fun closeContext(clearTargets: Boolean = true) {
             showFileContext = false
             if (clearTargets) contextTargets = emptyList()
         }
         fun clearSelection() { selected.clear(); selectedFiles.clear() }
-        val actions = buildList<Pair<String, () -> Unit>> {
-            add(context.getString(R.string.go_to_top_bar) to {
+        val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
+            add(Triple(Icons.Filled.ArrowUpward, context.getString(R.string.go_to_top_bar), {
                 closeContext(); requestTopBar = true
-            })
+            }))
             if (paneRole == PaneRole.SOURCE) {
-                add(context.getString(R.string.copy_to_other_pane) to { closeContext(); onCopySelected(targets) })
-                add(context.getString(R.string.move_to_other_pane) to { closeContext(); onMoveSelected(targets); clearSelection() })
-                add(context.getString(R.string.zip) to { closeContext(false); showZipNameDialog = true })
-                add("7z" to { closeContext(false); show7zDialog = true })
-                add(context.getString(R.string.share) to { closeContext(); onShareSelected(targets) })
-                if (trashEnabled) add(context.getString(R.string.move_to_trash) to { closeContext(); onTrashSelected(targets); clearSelection() })
+                add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.copy_to_other_pane), { closeContext(); onCopySelected(targets) }))
+                add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.move_to_other_pane), { closeContext(); onMoveSelected(targets); clearSelection() }))
+                add(Triple(Icons.Filled.FolderZip, context.getString(R.string.zip), { closeContext(false); showZipNameDialog = true }))
+                add(Triple(Icons.Filled.Archive, "7z", { closeContext(false); show7zDialog = true }))
+                add(Triple(Icons.Filled.Share, context.getString(R.string.share), { closeContext(); onShareSelected(targets) }))
+                if (trashEnabled) add(Triple(Icons.Filled.Delete, context.getString(R.string.move_to_trash), { closeContext(); onTrashSelected(targets); clearSelection() }))
             }
-            add(context.getString(R.string.info) to { closeContext(); propertiesUris = targets; showPropertiesDialog = true })
+            add(Triple(Icons.Filled.Info, context.getString(R.string.info), { closeContext(); propertiesUris = targets; showPropertiesDialog = true }))
             if (targets.size == 1) {
                 if (paneRole == PaneRole.SOURCE) {
-                    add(context.getString(R.string.rename) to {
+                    add(Triple(Icons.Filled.Edit, context.getString(R.string.rename), {
                         val target = targets.single()
                         val name = getNameForUri(target, currentLocation, state) ?: contextName
                         val ext = name.substringAfterLast('.', "")
@@ -1245,35 +1256,69 @@ fun FileBrowserScreen(
                         renameOriginalName = name
                         renameTextFieldValue = TextFieldValue(text = name, selection = TextRange(0, baseLen))
                         showRenameDialog = true
-                    })
+                    }))
                     if (FileSystemAccess.isArchiveFile(contextName) && currentDirUri != null) {
-                        add(context.getString(R.string.extract_here) to { closeContext(); onExtractArchive(targets.single(), currentDirUri) })
+                        add(Triple(Icons.Filled.Archive, context.getString(R.string.extract_here), { closeContext(); onExtractArchive(targets.single(), currentDirUri) }))
                     }
                 }
-                add(context.getString(R.string.open_with) to { closeContext(); onOpenWith(targets.single(), "") })
+                add(Triple(Icons.Filled.OpenWith, context.getString(R.string.open_with), { closeContext(); onOpenWith(targets.single(), "") }))
             }
-            if (paneRole == PaneRole.SOURCE) add(context.getString(R.string.delete) to {
+            if (paneRole == PaneRole.SOURCE) add(Triple(Icons.Filled.Delete, context.getString(R.string.delete), {
                 closeContext()
                 contextDeleteTargets = targets
-            })
+            }))
         }
-        AlertDialog(
-            onDismissRequest = { closeContext() },
-            title = { Text(if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
-                else pluralStringResource(R.plurals.selected_count, targets.size, targets.size)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    actions.forEachIndexed { index, (label, action) ->
-                        TextButton(
-                            onClick = action,
-                            modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(contextFocus) else Modifier)
-                        ) { Text(label, modifier = Modifier.fillMaxWidth()) }
+        Dialog(onDismissRequest = { closeContext() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            LaunchedEffect(Unit) { runCatching { contextFocus.requestFocus() } }
+            Surface(
+                modifier = Modifier.width(284.dp).onPreviewKeyEvent { event ->
+                    val key = event.nativeKeyEvent
+                    val center = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                        key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                    if (!center || !suppressOpeningRelease) false
+                    else if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
+                        suppressOpeningRelease = false
+                        false
+                    } else {
+                        if (event.type == KeyEventType.KeyUp) suppressOpeningRelease = false
+                        true
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(
+                        if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
+                        else pluralStringResource(R.plurals.selected_count, targets.size, targets.size),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        actions.forEachIndexed { index, (icon, label, action) ->
+                            var focused by remember { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .then(if (index == 0) Modifier.focusRequester(contextFocus) else Modifier)
+                                    .onFocusChanged { focused = it.isFocused }
+                                    .background(if (focused) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(6.dp))
+                                    .clickable(onClick = action)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { closeContext() }) { Text(stringResource(R.string.cancel)) } }
-        )
+            }
+        }
     }
 
     if (contextDeleteTargets.isNotEmpty()) {
@@ -2202,12 +2247,13 @@ private fun EmptyFolderView(
     onBack: () -> Unit,
     canUp: Boolean,
     onShowQuickAccess: () -> Unit,
-    panelModifier: Modifier = Modifier
+    panelModifier: Modifier = Modifier,
+    message: String = stringResource(R.string.this_folder_is_empty_or_inaccessible)
 ) {
     Box(modifier = Modifier.fillMaxSize().padding(pv).padding(16.dp).then(panelModifier), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                stringResource(R.string.this_folder_is_empty_or_inaccessible),
+                message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
