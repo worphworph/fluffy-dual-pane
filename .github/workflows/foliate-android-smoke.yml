@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   android-webview:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -43,40 +43,48 @@ jobs:
           m=runpy.run_path("app/src/test/python/foliate_render_smoke.py")
           pathlib.Path("test-fixtures/foliate-android/src/main/assets/neutral.epub").write_bytes(m["BOOK"])
           PY
-      - name: Compile ONLY isolated neutral harness
-        run: ./gradlew -p test-fixtures/foliate-android :assembleDebug
-      - name: Start ephemeral Android emulator
+      - name: Start ephemeral Android emulator (bounded and diagnostic)
         shell: bash
         run: |
           set -euo pipefail
-          test -e /dev/kvm || { echo "::error::GitHub runner has no KVM"; exit 1; }
+          LOG="$RUNNER_TEMP/foliate-emulator.log"
+          trap 'echo "::error::Emulator setup failed"; test ! -f "$LOG" || tail -100 "$LOG"; timeout 5 adb devices -l || true' ERR
+          test -e /dev/kvm
           sudo chmod 666 /dev/kvm
-          IMAGE='system-images;android-36;google_apis;x86_64'
+          IMAGE='system-images;android-35;google_apis;x86_64'
           sdkmanager --list_installed
-          sdkmanager --install "$IMAGE" 'emulator' 'platform-tools'
+          timeout 300 sdkmanager --install "$IMAGE" emulator platform-tools
+          emulator -version
+          emulator -accel-check
           echo no | avdmanager create avd --force --name foliate-neutral --package "$IMAGE"
-          nohup emulator -avd foliate-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/foliate-emulator.log" 2>&1 &
-          timeout 180 adb wait-for-device
-          for i in $(seq 1 90); do
-            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then break; fi
-            if [[ "$i" == 90 ]]; then tail -40 "$RUNNER_TEMP/foliate-emulator.log"; exit 1; fi
+          emulator -list-avds
+          timeout 10 adb start-server
+          nohup emulator -avd foliate-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 </dev/null > "$LOG" 2>&1 &
+          EPID=$!
+          for i in $(seq 1 100); do
+            kill -0 "$EPID" || { echo "Emulator process stopped"; cat "$LOG"; exit 1; }
+            if [[ "$(timeout 4 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then break; fi
+            if [[ "$i" == 100 ]]; then tail -100 "$LOG"; exit 1; fi
             sleep 2
           done
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
-          adb shell wm size 1920x1080
-          adb shell wm density 320
-          adb shell dumpsys webviewupdate | grep 'Current WebView package' || true
+          timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
+          timeout 10 adb -s emulator-5554 shell wm size 1920x1080
+          timeout 10 adb -s emulator-5554 shell wm density 320
+          timeout 10 adb -s emulator-5554 shell dumpsys webviewupdate | grep 'Current WebView package' || true
+      - name: Compile ONLY isolated neutral harness
+        run: ./gradlew -p test-fixtures/foliate-android :assembleDebug
       - name: Install harness only on ephemeral emulator and verify physical paint/focus
         shell: bash
         run: |
           set -euo pipefail
           apk="$(find test-fixtures/foliate-android/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
-          adb -s emulator-5554 install "$apk"
-          adb -s emulator-5554 shell am start -n test.foliate.smoke/.MainActivity
+          timeout 40 adb -s emulator-5554 install "$apk"
+          timeout 15 adb -s emulator-5554 shell am start -n test.foliate.smoke/.MainActivity
           python3 test-fixtures/foliate-android/assert_paint.py
       - name: Report neutral diagnostics
         if: always()
         run: |
-          adb -s emulator-5554 logcat -d -s FoliateSmoke:I AndroidRuntime:E || true
+          timeout 10 adb -s emulator-5554 logcat -d -s FoliateSmoke:I AndroidRuntime:E || true
+          test ! -f "$RUNNER_TEMP/foliate-emulator.log" || tail -80 "$RUNNER_TEMP/foliate-emulator.log"
