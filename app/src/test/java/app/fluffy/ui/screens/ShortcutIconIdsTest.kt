@@ -21,4 +21,41 @@ class ShortcutIconIdsTest {
         assertEquals(mapOf(b to "movies"), ShortcutIconIds.update(old, a, "bookmark"))
         assertTrue(ShortcutIconIds.update(emptyMap(), a, "unknown").isEmpty())
     }
+
+    @Test fun catalogIsPracticalAndBilingualWithoutBreakingLegacyIds() {
+        assertEquals(135,ShortcutIconIds.all.size)
+        assertEquals(135,ShortcutIconCatalog.entries.map { it.id }.distinct().size)
+        assertEquals("material_menu_book",ShortcutIconIds.normalize("material_menu_book"))
+        assertTrue(ShortcutIconCatalog.filter(ShortcutIconCatalog.ALL,"epub").any { it.id=="material_menu_book" })
+        assertTrue(ShortcutIconCatalog.filter(ShortcutIconCatalog.ALL,"google drive").any { it.id=="material_cloud_queue" })
+        assertTrue(ShortcutIconCatalog.filter(ShortcutIconCatalog.ALL,"zdjecia").any { it.id=="pictures" })
+        assertTrue(ShortcutIconCatalog.filter(ShortcutIconCatalog.ALL,"apk").any { it.id=="material_android" })
+        assertTrue(ShortcutIconCatalog.filter("network","sftp").any { it.id=="material_lan" })
+        assertTrue(ShortcutIconCatalog.filter("network","epub").isEmpty())
+        assertTrue(ShortcutIconCatalog.entries.all { ShortcutIconIds.normalize(it.id)==it.id })
+    }
+
+    @Test fun gridNavigationDoesNotWrapAndReachesPartialFinalRow() {
+        assertEquals(12,ShortcutGridNavigation.target(6,14,6,ShortcutDirection.DOWN))
+        assertEquals(13,ShortcutGridNavigation.target(11,14,6,ShortcutDirection.DOWN))
+        assertEquals(null,ShortcutGridNavigation.target(5,14,6,ShortcutDirection.RIGHT))
+        assertEquals(null,ShortcutGridNavigation.target(6,14,6,ShortcutDirection.LEFT))
+        assertEquals(null,ShortcutGridNavigation.target(2,14,6,ShortcutDirection.UP))
+        assertEquals(7,ShortcutGridNavigation.target(13,14,6,ShortcutDirection.UP))
+    }
+
+    @Test fun customColorIsScopedAndRecentRgbIsBounded() {
+        val old=mapOf("a" to "#00D9B5","b" to "#FFFFFF")
+        assertEquals(mapOf("a" to "#AABBCC","b" to "#FFFFFF"),ShortcutIconColorIds.update(old,"a","#aabbcc"))
+        assertEquals(mapOf("b" to "#FFFFFF"),ShortcutIconColorIds.update(old,"a",null))
+        assertEquals(null,ShortcutIconColorIds.normalize("#11223344"))
+        assertEquals("#123456",ShortcutIconColorIds.input("123456"))
+        assertEquals(listOf(18,52,86),ShortcutIconColorIds.rgb("#123456"))
+        assertEquals("#0001FF",ShortcutIconColorIds.hex(-1,1,256))
+        assertEquals(listOf("#123456","#FFFFFF"),ShortcutIconColorIds.recent(listOf("#FFFFFF","#123456"),"#123456"))
+        val palette=shortcutThemePalette(androidx.compose.material3.darkColorScheme(),true,listOf("#123456"))
+        assertEquals(null,palette.first().id)
+        assertEquals(palette.size,palette.map{it.id}.distinct().size)
+        assertTrue(palette.any {it.id=="#123456" && it.recent})
+    }
 }

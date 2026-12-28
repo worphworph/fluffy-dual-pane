@@ -283,6 +283,8 @@ fun FileBrowserScreen(
     var pinnedBookmarkKeys by remember { mutableStateOf(quickPrefs.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
     var quickShortcuts by remember { mutableStateOf(readQuickShortcuts(quickPrefs)) }
     var shortcutIcons by remember { mutableStateOf(readShortcutIcons(quickPrefs)) }
+    var shortcutIconColors by remember { mutableStateOf(readShortcutIconColors(quickPrefs)) }
+    var shortcutRecentColors by remember { mutableStateOf(readShortcutRecentColors(quickPrefs)) }
     var shortcutIconTarget by remember { mutableStateOf<Bookmark?>(null) }
     var migratedQuickKeys by remember { mutableStateOf(quickPrefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()) }
     var shortcutOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "shortcut_order")) }
@@ -297,6 +299,8 @@ fun FileBrowserScreen(
             if (key == "pinned") pinnedBookmarkKeys = prefs.getStringSet("pinned", emptySet()).orEmpty().toSet()
             if (key == "shortcuts_v2") quickShortcuts = readQuickShortcuts(prefs)
             if (key == SHORTCUT_ICONS_PREF) shortcutIcons = readShortcutIcons(prefs)
+            if (key == SHORTCUT_ICON_COLORS_PREF) shortcutIconColors = readShortcutIconColors(prefs)
+            if (key == SHORTCUT_ICON_RECENT_COLORS_PREF) shortcutRecentColors = readShortcutRecentColors(prefs)
             if (key == "migrated_shortcuts") migratedQuickKeys = prefs.getStringSet("migrated_shortcuts", emptySet()).orEmpty().toSet()
             if (key == "shortcut_order") shortcutOrder = readQuickOrder(prefs, key)
             if (key == "bookmark_order") bookmarkOrder = readQuickOrder(prefs, key)
@@ -304,10 +308,19 @@ fun FileBrowserScreen(
         quickPrefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { quickPrefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    fun saveShortcutIcon(bookmark: Bookmark, iconId: String?) {
-        // Read the current map so both panes can edit independently without stale writes.
-        shortcutIcons = ShortcutIconIds.update(readShortcutIcons(quickPrefs), quickBookmarkKey(bookmark), iconId)
-        quickPrefs.edit().putString(SHORTCUT_ICONS_PREF, encodeShortcutIcons(shortcutIcons)).apply()
+    fun saveShortcutAppearance(bookmark: Bookmark, iconId: String?, colorId: String?, rememberCustom: Boolean = false) {
+        // Read both current maps so independent pane edits do not overwrite one another.
+        val key = quickBookmarkKey(bookmark)
+        shortcutIcons = ShortcutIconIds.update(readShortcutIcons(quickPrefs), key, iconId)
+        shortcutIconColors = ShortcutIconColorIds.update(readShortcutIconColors(quickPrefs), key, colorId)
+        val editor = quickPrefs.edit()
+            .putString(SHORTCUT_ICONS_PREF, encodeShortcutIcons(shortcutIcons))
+            .putString(SHORTCUT_ICON_COLORS_PREF, encodeShortcutIconColors(shortcutIconColors))
+        if (rememberCustom) {
+            shortcutRecentColors = ShortcutIconColorIds.recent(readShortcutRecentColors(quickPrefs), colorId)
+            editor.putString(SHORTCUT_ICON_RECENT_COLORS_PREF, encodeShortcutRecentColors(shortcutRecentColors))
+        }
+        editor.apply()
     }
     fun saveQuickShortcuts(shortcuts: List<Bookmark>) {
         quickShortcuts = shortcuts
@@ -341,7 +354,7 @@ fun FileBrowserScreen(
             }
             is QuickTileTarget.Shortcut -> {
                 saveQuickShortcuts(quickShortcuts.filterNot { quickBookmarkKey(it) == quickBookmarkKey(target.bookmark) })
-                saveShortcutIcon(target.bookmark, null)
+                saveShortcutAppearance(target.bookmark, null, null)
             }
             is QuickTileTarget.Saved -> removeBookmarkTarget = target.bookmark
         }
@@ -1283,6 +1296,7 @@ fun FileBrowserScreen(
                     customBookmarks = customBookmarks.filterNot { quickBookmarkKey(it) in pinnedBookmarkKeys },
                     pinnedBookmarks = quickShortcuts,
                     shortcutIcons = shortcutIcons,
+                    shortcutIconColors = shortcutIconColors,
                     shortcutOrder = shortcutOrder,
                     bookmarkOrder = bookmarkOrder,
                     movingTile = movingQuickTile,
@@ -1922,8 +1936,10 @@ fun FileBrowserScreen(
     shortcutIconTarget?.let { bookmark ->
         ShortcutIconDialog(
             selectedId = shortcutIcons[quickBookmarkKey(bookmark)],
-            onSelect = { icon ->
-                saveShortcutIcon(bookmark, icon)
+            selectedColorId = shortcutIconColors[quickBookmarkKey(bookmark)],
+            recentColors = shortcutRecentColors,
+            onSelect = { icon, color, recentCustom ->
+                saveShortcutAppearance(bookmark, icon, color, recentCustom)
                 shortcutIconTarget = null
             },
             onDismiss = { shortcutIconTarget = null }
@@ -2036,6 +2052,7 @@ private fun QuickAccessView(
     customBookmarks: List<Bookmark>,
     pinnedBookmarks: List<Bookmark> = emptyList(),
     shortcutIcons: Map<String, String> = emptyMap(),
+    shortcutIconColors: Map<String, String> = emptyMap(),
     shortcutOrder: List<String> = emptyList(),
     bookmarkOrder: List<String> = emptyList(),
     movingTile: QuickTileTarget? = null,
@@ -2206,6 +2223,7 @@ private fun QuickAccessView(
                     is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), isMoving = movingTile?.key == key, onClick = { tileClick(tile) })
                     is QuickTileTarget.Shortcut -> BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isQuickShortcut = true, isMoving = movingTile?.key == key,
                         shortcutIconId = shortcutIcons[quickBookmarkKey(tile.bookmark)],
+                        shortcutIconColorId = shortcutIconColors[quickBookmarkKey(tile.bookmark)],
                         modifier = topTileModifier(key), onClick = { tileClick(tile) })
                     else -> Unit
                 }
@@ -2394,6 +2412,7 @@ private fun BookmarkCard(
     isEditMode: Boolean,
     isQuickShortcut: Boolean = false,
     shortcutIconId: String? = null,
+    shortcutIconColorId: String? = null,
     isMoving: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -2423,7 +2442,7 @@ private fun BookmarkCard(
                 else Icons.Default.Bookmark,
                 contentDescription = null,
                 modifier = Modifier.size(if (isQuickShortcut) 32.dp else 28.dp),
-                tint = if (isQuickShortcut) MaterialTheme.colorScheme.primary else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                tint = if (isQuickShortcut) shortcutIconTint(shortcutIconColorId, MaterialTheme.colorScheme) else if (isEditMode) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
             )
             Spacer(Modifier.height(8.dp))
             Text(
