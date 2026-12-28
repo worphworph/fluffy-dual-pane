@@ -319,6 +319,7 @@ fun FileListRow(
     var longTriggered by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
     var rowFocused by remember { mutableStateOf(false) }
+    val horizontalPress = remember(model.uri) { DpadReleaseGate() }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowSelected = paneRole != PaneRole.SINGLE && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
@@ -332,7 +333,10 @@ fun FileListRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { rowFocused = it.hasFocus }
+                .onFocusChanged {
+                    rowFocused = it.hasFocus
+                    if (!it.hasFocus) horizontalPress.clear()
+                }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
@@ -359,12 +363,24 @@ fun FileListRow(
                         }
                         (paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft) ||
                             (paneRole == PaneRole.TARGET && event.key == Key.DirectionRight) -> {
-                            if (event.type == KeyEventType.KeyUp) onToggleSelect(!selected)
+                            val owner = model.uri.toString()
+                            if (event.type == KeyEventType.KeyDown) {
+                                horizontalPress.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
+                            } else if (event.type == KeyEventType.KeyUp && horizontalPress.up(
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                onToggleSelect(!selected)
+                            }
                             true
                         }
                         (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
                             (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft) -> {
-                            if (event.type == KeyEventType.KeyUp) onSwitchPane()
+                            val owner = model.uri.toString()
+                            if (event.type == KeyEventType.KeyDown) {
+                                horizontalPress.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
+                            } else if (event.type == KeyEventType.KeyUp && horizontalPress.up(
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                onSwitchPane()
+                            }
                             true
                         }
                         else -> false

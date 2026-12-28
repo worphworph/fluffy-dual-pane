@@ -160,6 +160,7 @@ import app.fluffy.ui.components.ConfirmationDialog
 import app.fluffy.ui.components.FileGridItem
 import app.fluffy.ui.components.FileListRow
 import app.fluffy.ui.components.DialogCloseButton
+import app.fluffy.ui.components.DpadReleaseGate
 import app.fluffy.ui.components.ItemPropertiesDialog
 import app.fluffy.ui.components.RowModel
 import app.fluffy.ui.components.PaneRole
@@ -1226,9 +1227,12 @@ fun FileBrowserScreen(
 
         var navigationHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         var navigationLongTriggered by remember { mutableStateOf(false) }
+        val paneSwitchPress = remember { DpadReleaseGate() }
         val navigationOnly = currentLocation is BrowseLocation.QuickAccess || visibleCount == 0
         val contentFocusModifier = if (paneContentFocus != null) {
-            Modifier.focusRequester(paneContentFocus).focusRestorer().focusGroup()
+            Modifier.focusRequester(paneContentFocus)
+                .onFocusChanged { if (!it.hasFocus) paneSwitchPress.clear() }
+                .focusRestorer().focusGroup()
                 .onPreviewKeyEvent { event ->
                     val switch = currentLocation !is BrowseLocation.QuickAccess &&
                         ((paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
@@ -1238,7 +1242,13 @@ fun FileBrowserScreen(
                         key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
                     when {
                         switch -> {
-                            if (event.type == KeyEventType.KeyUp) onSwitchPane()
+                            val owner = paneRole.name
+                            if (event.type == KeyEventType.KeyDown) {
+                                paneSwitchPress.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
+                            } else if (event.type == KeyEventType.KeyUp && paneSwitchPress.up(
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                onSwitchPane()
+                            }
                             true
                         }
                         navigationOnly && center && movingQuickTile == null -> {
@@ -2076,6 +2086,7 @@ private fun QuickAccessView(
         val headerKey = "quick_bookmarks_header"
         val allKeys = topKeys + headerKey + bookmarkKeys
         val requesters = remember { mutableMapOf<String, FocusRequester>() }
+        val paneSwitchPress = remember { DpadReleaseGate() }
 
         fun focusTile(key: String) {
             val requester = requesters.getOrPut(key) { FocusRequester() }
@@ -2102,12 +2113,24 @@ private fun QuickAccessView(
 
         fun topTileModifier(key: String): Modifier = Modifier
             .focusRequester(requesters.getOrPut(key) { FocusRequester() })
-            .onFocusChanged { if (it.isFocused) byKey[key]?.let(onTileFocused) }
+            .onFocusChanged {
+                if (it.isFocused) byKey[key]?.let(onTileFocused)
+                else paneSwitchPress.cancel(key)
+            }
             .onPreviewKeyEvent { event ->
                 val direction = event.key
                 if (direction != Key.DirectionLeft && direction != Key.DirectionRight &&
                     direction != Key.DirectionUp && direction != Key.DirectionDown) return@onPreviewKeyEvent false
+                val native = event.nativeKeyEvent
+                if (event.type == KeyEventType.KeyUp) {
+                    // Hand off focus only after the entire crossing press is consumed here.
+                    if (paneSwitchPress.up(key, native.keyCode, native.downTime, native.deviceId, native.isCanceled)) {
+                        onSwitchPane()
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                if (native.repeatCount == 0) paneSwitchPress.clear()
                 val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
                 val inTop = key in topKeys
                 val group = if (inTop) topKeys else bookmarkKeys
@@ -2147,11 +2170,15 @@ private fun QuickAccessView(
                     }
                     Key.DirectionLeft -> {
                         if (column > 0) focusTile(group[index - 1])
-                        else if (movingTile == null && paneRole == PaneRole.TARGET && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                        else if (movingTile == null && paneRole == PaneRole.TARGET && native.repeatCount == 0) {
+                            paneSwitchPress.down(key, native.keyCode, native.downTime, native.deviceId, native.repeatCount)
+                        }
                     }
                     Key.DirectionRight -> {
                         if (column < columns - 1 && index < group.lastIndex) focusTile(group[index + 1])
-                        else if (movingTile == null && column == columns - 1 && paneRole == PaneRole.SOURCE && event.nativeKeyEvent.repeatCount == 0) onSwitchPane()
+                        else if (movingTile == null && column == columns - 1 && paneRole == PaneRole.SOURCE && native.repeatCount == 0) {
+                            paneSwitchPress.down(key, native.keyCode, native.downTime, native.deviceId, native.repeatCount)
+                        }
                     }
                 }
                 true
