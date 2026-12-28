@@ -2,6 +2,7 @@
 
 package app.fluffy.ui.components
 
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -286,6 +287,7 @@ fun FileListRow(
     onSwitchPane: () -> Unit = {},
     onContextMenu: (() -> Unit)? = null,
     rowFocusRequester: FocusRequester? = null,
+    onRowFocused: () -> Unit = {},
     blockUp: Boolean = false,
     blockDown: Boolean = false,
 ) {
@@ -367,6 +369,7 @@ fun FileListRow(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(mainFR)
+                    .onFocusChanged { if (it.isFocused) onRowFocused() }
                     .focusable()
                     .semantics { role = Role.Button }
 .clickable { openItem() }

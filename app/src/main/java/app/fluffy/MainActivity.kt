@@ -477,6 +477,11 @@ class MainActivity : AppCompatActivity() {
                             ),
                             entryProvider = entryProvider {
                                 entry<ScreenKey.Files> {
+                                    var toolbarSessionOpen by remember { mutableStateOf(false) }
+                                    val leftBarStart = remember { FocusRequester() }
+                                    val leftBarEnd = remember { FocusRequester() }
+                                    val rightBarStart = remember { FocusRequester() }
+                                    val rightBarEnd = remember { FocusRequester() }
                                     val renderPane: @Composable (FileBrowserViewModel, FileBrowserState, Uri?, Boolean, PaneRole, FocusRequester?, () -> Unit) -> Unit =
                                         { paneVM, paneState, targetDir, panelActive, paneRole, contentFocus, switchPane ->
                                     FileBrowserScreen(
@@ -485,6 +490,17 @@ class MainActivity : AppCompatActivity() {
                                         paneRole = paneRole,
                                         onSwitchPane = switchPane,
                                         paneContentFocus = contentFocus,
+                                        toolbarSessionOpen = toolbarSessionOpen,
+                                        onToolbarSessionChanged = { toolbarSessionOpen = it },
+                                        toolbarFirstFocus = when (paneRole) { PaneRole.SOURCE -> leftBarStart; PaneRole.TARGET -> rightBarStart; else -> null },
+                                        toolbarLastFocus = when (paneRole) { PaneRole.SOURCE -> leftBarEnd; PaneRole.TARGET -> rightBarEnd; else -> null },
+                                        onCrossToolbar = {
+                                            when (paneRole) {
+                                                PaneRole.SOURCE -> runCatching { rightBarStart.requestFocus() }
+                                                PaneRole.TARGET -> runCatching { leftBarEnd.requestFocus() }
+                                                else -> Unit
+                                            }
+                                        },
                                         directTransfer = paneRole == PaneRole.SOURCE && !s.taskMode,
                                         isPickerMode = isPickerMode && !isTreePickMode && !isCreateDocumentMode,
                                         onPickFile = { uri -> returnPickedFile(uri) },

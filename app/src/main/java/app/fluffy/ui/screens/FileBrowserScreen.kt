@@ -261,6 +261,11 @@ fun FileBrowserScreen(
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     paneContentFocus: FocusRequester? = null,
+    toolbarSessionOpen: Boolean = false,
+    onToolbarSessionChanged: (Boolean) -> Unit = {},
+    toolbarFirstFocus: FocusRequester? = null,
+    toolbarLastFocus: FocusRequester? = null,
+    onCrossToolbar: () -> Unit = {},
 ) {
     val shellIo: ShellIo = koinInject()
     val safIo: app.fluffy.io.SafIo = koinInject()
@@ -286,9 +291,12 @@ fun FileBrowserScreen(
     var showFileContext by remember(currentDirKey) { mutableStateOf(false) }
     var contextDeleteTargets by remember(currentDirKey) { mutableStateOf<List<Uri>>(emptyList()) }
     var contextOriginFocus by remember(currentDirKey) { mutableStateOf<FocusRequester?>(null) }
+    var lastListFocus by remember(currentDirKey) { mutableStateOf<FocusRequester?>(null) }
     var topBarReturnFocus by remember(currentDirKey) { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(toolbarSessionOpen) { if (!toolbarSessionOpen) topBarReturnFocus = null }
     var requestTopBar by remember { mutableStateOf(false) }
-    val overflowFocus = remember { FocusRequester() }
+    val localOverflowFocus = remember { FocusRequester() }
+    val overflowFocus = toolbarLastFocus ?: localOverflowFocus
     LaunchedEffect(requestTopBar) {
         if (requestTopBar) {
             runCatching { overflowFocus.requestFocus() }
@@ -397,8 +405,24 @@ fun FileBrowserScreen(
     val totalItems = if (isFiltering) visibleCount else totalCount
     val allSelected = (selected.size + selectedFiles.size) == totalItems && totalItems > 0
     // Do not let Android's spatial focus jump from a file row to either toolbar.
-    val toolbarFocusAllowed = paneRole == PaneRole.SINGLE || currentLocation is BrowseLocation.QuickAccess || totalItems == 0 || topBarReturnFocus != null
+    val toolbarFocusAllowed = paneRole == PaneRole.SINGLE || toolbarSessionOpen
     val toolbarFocusModifier = Modifier.focusProperties { canFocus = toolbarFocusAllowed }
+    val firstToolbarModifier = toolbarFocusModifier
+        .then(if (toolbarFirstFocus != null) Modifier.focusRequester(toolbarFirstFocus) else Modifier)
+        .onPreviewKeyEvent { event ->
+            if (paneRole != PaneRole.SINGLE && event.key == Key.DirectionLeft) {
+                if (event.type == KeyEventType.KeyUp && paneRole == PaneRole.TARGET) onCrossToolbar()
+                true
+            } else false
+        }
+    val lastToolbarModifier = toolbarFocusModifier
+        .focusRequester(overflowFocus)
+        .onPreviewKeyEvent { event ->
+            if (paneRole != PaneRole.SINGLE && event.key == Key.DirectionRight) {
+                if (event.type == KeyEventType.KeyUp && paneRole == PaneRole.SOURCE) onCrossToolbar()
+                true
+            } else false
+        }
 
     fun toggleSelectAll() {
         if (!selectionAllowed) return
@@ -486,11 +510,12 @@ fun FileBrowserScreen(
                 }
                 TopAppBar(
                     modifier = Modifier.onPreviewKeyEvent { event ->
-                        val returnFocus = topBarReturnFocus
-                        if (returnFocus != null && event.key == Key.DirectionDown) {
+                        val returnFocus = topBarReturnFocus ?: lastListFocus ?: paneContentFocus
+                        if (paneRole != PaneRole.SINGLE && toolbarSessionOpen && event.key == Key.DirectionDown) {
                             if (event.type == KeyEventType.KeyUp) {
                                 topBarReturnFocus = null
-                                val returned = runCatching { returnFocus.requestFocus() }.getOrDefault(false)
+                                onToolbarSessionChanged(false)
+                                val returned = runCatching { returnFocus?.requestFocus() == true }.getOrDefault(false)
                                 if (!returned) runCatching { paneContentFocus?.requestFocus() }
                             }
                             true
@@ -510,11 +535,11 @@ fun FileBrowserScreen(
                     },
                     navigationIcon = {
                         if (canUp) {
-                            IconButton(onClick = ::goBackWithFocus, modifier = toolbarFocusModifier) {
+                            IconButton(onClick = ::goBackWithFocus, modifier = firstToolbarModifier) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
-                            IconButton(onClick = onShowQuickAccess, modifier = toolbarFocusModifier) {
+                            IconButton(onClick = onShowQuickAccess, modifier = firstToolbarModifier) {
                                 Icon(Icons.Default.Home, contentDescription = stringResource(R.string.home))
                             }
                         }
@@ -580,7 +605,7 @@ fun FileBrowserScreen(
                                 Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
                         }
                         Box {
-                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = toolbarFocusModifier.focusRequester(overflowFocus)) {
+                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = lastToolbarModifier) {
                                 Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more))
                             }
                             DropdownMenu(
@@ -1053,6 +1078,7 @@ fun FileBrowserScreen(
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
+                    onRowFocused = { lastListFocus = entryFocus; if (toolbarSessionOpen) onToolbarSessionChanged(false) },
                     blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
                         isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
                         isShellDir -> shellRows.firstOrNull()?.uri
@@ -1077,13 +1103,45 @@ fun FileBrowserScreen(
             }
         }
 
+        var navigationHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        var navigationLongTriggered by remember { mutableStateOf(false) }
+        val navigationOnly = currentLocation is BrowseLocation.QuickAccess || visibleCount == 0
         val contentFocusModifier = if (paneContentFocus != null) {
             Modifier.focusRequester(paneContentFocus).focusRestorer().focusGroup()
                 .onPreviewKeyEvent { event ->
                     val switch = (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
                         (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft)
-                    if (switch && event.type == KeyEventType.KeyUp) onSwitchPane()
-                    switch
+                    val key = event.nativeKeyEvent
+                    val center = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                        key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                    when {
+                        switch -> {
+                            if (event.type == KeyEventType.KeyUp) onSwitchPane()
+                            true
+                        }
+                        navigationOnly && center -> {
+                            if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
+                                navigationHoldJob?.cancel()
+                                navigationLongTriggered = false
+                                navigationHoldJob = scope.launch {
+                                    kotlinx.coroutines.delay(450L)
+                                    navigationLongTriggered = true
+                                    contextTargets = emptyList()
+                                    contextName = ""
+                                    contextOriginFocus = paneContentFocus
+                                    showFileContext = true
+                                }
+                                false
+                            } else if (event.type == KeyEventType.KeyUp) {
+                                navigationHoldJob?.cancel()
+                                navigationHoldJob = null
+                                val long = navigationLongTriggered
+                                navigationLongTriggered = false
+                                long
+                            } else navigationLongTriggered
+                        }
+                        else -> false
+                    }
                 }
         } else Modifier
         when (currentLocation) {
@@ -1107,7 +1165,13 @@ fun FileBrowserScreen(
             }
 
             is BrowseLocation.FileSystem, is BrowseLocation.SAF -> {
-                if (isEmptyFolder) {
+                if (isEmptyFolder && paneRole != PaneRole.SINGLE) {
+                    Box(Modifier.fillMaxSize().padding(it).then(contentFocusModifier), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().focusable(), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.no_visible_files), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                } else if (isEmptyFolder) {
                     EmptyFolderView(
                         pv = it,
                         onBack = ::goBackWithFocus,
@@ -1290,7 +1354,7 @@ fun FileBrowserScreen(
         }
     }
 
-    if (showFileContext && contextTargets.isNotEmpty()) {
+    if (showFileContext) {
         val targets = contextTargets
         val contextFocus = remember { FocusRequester() }
         var suppressOpeningRelease by remember { mutableStateOf(true) }
@@ -1306,8 +1370,10 @@ fun FileBrowserScreen(
         ) else buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(Icons.Filled.ArrowUpward, context.getString(R.string.go_to_top_bar), {
                 topBarReturnFocus = contextOriginFocus
+                onToolbarSessionChanged(true)
                 closeContext(); requestTopBar = true
             }))
+            if (targets.isNotEmpty()) {
             if (paneRole == PaneRole.SOURCE) {
                 if (!allSelected && totalItems > 0)
                     add(Triple(Icons.Filled.Checklist, context.getString(R.string.select_all), { closeContext(); toggleSelectAll() }))
@@ -1343,6 +1409,7 @@ fun FileBrowserScreen(
                 closeContext()
                 contextDeleteTargets = targets
             }))
+            }
         }
         Dialog(onDismissRequest = { if (chooseArchiveFormat) chooseArchiveFormat = false else closeContext() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             LaunchedEffect(chooseArchiveFormat) { runCatching { contextFocus.requestFocus() } }
@@ -1368,6 +1435,7 @@ fun FileBrowserScreen(
                 Column(Modifier.padding(10.dp)) {
                     Text(
                         if (chooseArchiveFormat) stringResource(R.string.archive_action)
+                        else if (targets.isEmpty()) stringResource(R.string.more)
                         else if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
                         else pluralStringResource(R.plurals.selected_count, targets.size, targets.size),
                         style = MaterialTheme.typography.titleMedium,
