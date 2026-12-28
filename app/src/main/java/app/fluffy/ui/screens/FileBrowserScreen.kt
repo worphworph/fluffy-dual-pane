@@ -2303,7 +2303,7 @@ private fun BookmarkCard(
 ) {
     Card(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(100.dp),
         colors = CardDefaults.cardColors(
