@@ -493,7 +493,7 @@ suspend fun Context.openWithBuiltInViewer(
         nameMime
     }
     if (isProbablyText(displayName, srcMime)) {
-        launchTextEditor(src, displayName)
+        launchTextViewer(src, displayName)
         return true
     }
     if (srcMime.startsWith("image/") || nameMime.startsWith("image/")) {
@@ -518,7 +518,7 @@ suspend fun Context.openWithBuiltInViewer(
             true
         }
         isProbablyText(displayName, mime) -> {
-            launchTextEditor(src, displayName)
+            launchTextViewer(src, displayName)
             true
         }
         else -> false
