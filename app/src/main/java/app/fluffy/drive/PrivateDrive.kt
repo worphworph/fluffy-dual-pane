@@ -56,10 +56,10 @@ object PrivateDrive {
     }
     fun connected(c: Context) = prefs(c).contains("refresh")
     // DocumentsProvider can be called in-process from the UI, not only through Binder.
-    internal fun <T> onIo(block: () -> T): T =
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
-            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { block() }
-        else block()
+    internal fun <T> onIo(block: () -> T): T {
+        check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { "Drive network request on UI thread" }
+        return block()
+    }
 
     private fun request(req: Request): JSONObject = onIo {
         http.newCall(req).execute().use { res ->

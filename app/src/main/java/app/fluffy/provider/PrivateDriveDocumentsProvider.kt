@@ -18,7 +18,20 @@ import java.io.FileNotFoundException
 
 class PrivateDriveDocumentsProvider : DocumentsProvider() {
     // Bounded metadata cache: populates on directory listing, avoids per-row HTTP requests.
-    private val metadata = android.util.LruCache<String, PrivateDrive.Item>(512)
+    private val metadata = android.util.LruCache<String, PrivateDrive.Item>(2048)
+    private val observedParents = android.util.LruCache<String, String>(2048)
+    private fun mainThread() = Looper.myLooper() == Looper.getMainLooper()
+    private fun sameProcess() = android.os.Binder.getCallingUid() == android.os.Process.myUid()
+    private fun cachedDescendant(parent: String, child: String): Boolean {
+        var current = child
+        val seen = HashSet<String>()
+        repeat(128) {
+            if (current == parent) return true
+            if (!seen.add(current)) return false
+            current = observedParents.get(current) ?: return false
+        }
+        return false
+    }
     private val rootsProjection=arrayOf(Root.COLUMN_ROOT_ID,Root.COLUMN_DOCUMENT_ID,Root.COLUMN_TITLE,Root.COLUMN_SUMMARY,Root.COLUMN_FLAGS,Root.COLUMN_ICON,Root.COLUMN_MIME_TYPES)
     private val docProjection=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_FLAGS)
     private val uploadHandler by lazy { Handler(HandlerThread("fluffy-drive-upload").apply { start() }.looper) }
@@ -49,17 +62,23 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
         val c=MatrixCursor(projection?:docProjection)
         if (!PrivateDrive.connected(ctx())) throw FileNotFoundException("Google Drive disconnected")
         val item = if (documentId == "root") PrivateDrive.Item("root", "Google Drive", PrivateDrive.FOLDER, null, null, emptyList())
-            else metadata.get(documentId) ?: PrivateDrive.details(ctx(), documentId).also { metadata.put(documentId, it) }
+            else metadata.get(documentId) ?: if (mainThread()) throw FileNotFoundException("Drive metadata not cached")
+            else PrivateDrive.details(ctx(), documentId).also { metadata.put(documentId, it) }
         include(c,item,documentId)
         return c
     }
     override fun queryChildDocuments(parentDocumentId:String,projection:Array<out String>?,sortOrder:String?):Cursor{
         val c=MatrixCursor(projection?:docProjection)
-        PrivateDrive.children(ctx(),parentDocumentId).forEach{metadata.put(it.id,it);include(c,it)}
+        if (mainThread()) throw FileNotFoundException("Drive listing requires background thread")
+        PrivateDrive.children(ctx(),parentDocumentId).forEach{metadata.put(it.id,it);observedParents.put(it.id,parentDocumentId);include(c,it)}
         return c
     }
     override fun isChildDocument(parentDocumentId:String,documentId:String):Boolean{
         if(parentDocumentId==documentId)return true
+        // Only the owner app can use its just-observed local metadata. External SAF grant checks remain authoritative.
+        if (sameProcess() && cachedDescendant(parentDocumentId,documentId)) return true
+        // Never block the UI with a synchronous permission verification network request.
+        if (mainThread()) return false
         return runCatching {
             val rootId=if(parentDocumentId=="root")PrivateDrive.details(ctx(),"root").id else parentDocumentId
             val visited=HashSet<String>();val queue=ArrayDeque<String>();queue.add(documentId)
@@ -106,6 +125,7 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
         require(documentId!="root")
         PrivateDrive.trash(ctx(),documentId)
         metadata.remove(documentId)
+        observedParents.remove(documentId)
     }
     override fun moveDocument(sourceDocumentId:String,sourceParentDocumentId:String,targetParentDocumentId:String):String{
         require(sourceDocumentId!="root")
@@ -113,6 +133,7 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
         val to=if(targetParentDocumentId=="root")PrivateDrive.details(ctx(),"root").id else targetParentDocumentId
         PrivateDrive.move(ctx(),sourceDocumentId,from,to)
         metadata.remove(sourceDocumentId)
+        observedParents.remove(sourceDocumentId)
         return sourceDocumentId
     }
 }

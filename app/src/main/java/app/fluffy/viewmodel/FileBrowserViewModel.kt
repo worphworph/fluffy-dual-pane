@@ -183,7 +183,7 @@ class FileBrowserViewModel(
             }
             if (!readable) return
             val items = withContext(Dispatchers.IO) {
-                runCatching { io.listChildren(uri) }.getOrNull()
+                runCatching { if (io.isPrivateDriveUri(uri)) filtered(io.listChildren(uri)) else io.listChildren(uri) }.getOrNull()
             } ?: return
             if (_state.value.currentLocation !is BrowseLocation.QuickAccess) return
             val loc = BrowseLocation.SAF(uri)
@@ -191,7 +191,7 @@ class FileBrowserViewModel(
             _state.value = _state.value.copy(
                 currentLocation = loc, currentDir = uri, currentFile = null,
                 stack = listOf(BrowseLocation.QuickAccess, loc),
-                items = filtered(items), shellItems = emptyList(), fileItems = emptyList(),
+                items = if (io.isPrivateDriveUri(uri)) items else filtered(items), shellItems = emptyList(), fileItems = emptyList(),
                 quickAccessItems = emptyList(), error = null, isLoading = false
             )
         }
@@ -610,7 +610,7 @@ class FileBrowserViewModel(
         viewModelScope.launch {
             val location = BrowseLocation.SAF(uri)
             val st = _state.value
-            val result = withContext(Dispatchers.IO) { runCatching { io.listChildren(uri) } }
+            val result = withContext(Dispatchers.IO) { runCatching { filtered(io.listChildren(uri)) } }
             val error = driveReadError(uri, result.exceptionOrNull())
             if (error != null) snackbarManager.show(message = error)
             _state.value.selectedItems.clear()
@@ -619,7 +619,7 @@ class FileBrowserViewModel(
                 currentLocation = location,
                 currentDir = uri,
                 stack = listOf(BrowseLocation.QuickAccess, location),
-                items = filtered(result.getOrDefault(emptyList())),
+                items = result.getOrDefault(emptyList()),
                 shellItems = emptyList(),
                 fileItems = emptyList(),
                 quickAccessItems = emptyList(),
@@ -677,7 +677,7 @@ class FileBrowserViewModel(
                     currentLocation = BrowseLocation.SAF(uri),
                     currentDir = uri,
                     stack = newStack,
-                    items = filtered(result.getOrDefault(emptyList())),
+                    items = result.getOrDefault(emptyList()),
                     shellItems = emptyList(),
                     fileItems = emptyList(),
                     quickAccessItems = emptyList(),
@@ -830,9 +830,9 @@ class FileBrowserViewModel(
                         _state.value = _state.value.copy(shellItems = filteredShell(items))
                     } else {
                         val items = withContext(Dispatchers.IO) {
-                            runCatching { io.listChildren(uri) }.getOrDefault(emptyList())
+                            runCatching { if (io.isPrivateDriveUri(uri)) filtered(io.listChildren(uri)) else io.listChildren(uri) }.getOrDefault(emptyList())
                         }
-                        _state.value = _state.value.copy(items = filtered(items))
+                        _state.value = _state.value.copy(items = if (io.isPrivateDriveUri(uri)) items else filtered(items))
                     }
                 }
                 is BrowseLocation.QuickAccess -> {

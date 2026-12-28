@@ -1,5 +1,4 @@
 package app.fluffy.drive
-
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,14 +9,16 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PrivateDriveIoTest {
-    @Test fun sameProcessProviderRequestRunsOffTheMainThread() {
-        var callerMain = false
-        var workMain = true
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            callerMain = Looper.myLooper() == Looper.getMainLooper()
-            workMain = PrivateDrive.onIo { Looper.myLooper() == Looper.getMainLooper() }
+    @Test fun sameProcessUiCannotStartOrWaitForDriveNetwork() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var executed = false
+        var failed = false
+        instrumentation.runOnMainSync {
+            assertTrue(Looper.myLooper() == Looper.getMainLooper())
+            failed = runCatching { PrivateDrive.onIo { executed = true } }.isFailure
         }
-        assertTrue(callerMain)
-        assertFalse(workMain)
+        assertTrue(failed)
+        assertFalse(executed)
+        assertTrue(PrivateDrive.onIo { Looper.myLooper() != Looper.getMainLooper() })
     }
 }
