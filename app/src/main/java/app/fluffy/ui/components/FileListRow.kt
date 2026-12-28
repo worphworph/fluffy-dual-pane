@@ -2,6 +2,7 @@
 
 package app.fluffy.ui.components
 
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.launch
@@ -320,10 +321,10 @@ fun FileListRow(
     var rowFocused by remember { mutableStateOf(false) }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowSelected = paneRole == PaneRole.SOURCE && selected
-    val strongSelection = isDual && rowFocused && rowSelected
+    val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
     val rowBackground = when {
-        strongSelection -> colorScheme.primary
-        rowSelected -> colorScheme.primary.copy(alpha = 0.40f)
+        rowSelected && rowFocused -> lerp(selectionGreen, colorScheme.onSurface, 0.18f)
+        rowSelected -> selectionGreen
         rowFocused -> colorScheme.onSurface.copy(alpha = 0.23f)
         else -> Color.Transparent
     }
@@ -369,11 +370,11 @@ fun FileListRow(
                     }
                 }
                 .then(if (isDual) Modifier
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 1.dp, vertical = 1.dp)
                     .background(rowBackground, RoundedCornerShape(6.dp))
                     .semantics { this.selected = selected }
                 else Modifier)
-                .padding(horizontal = if (isDual) 8.dp else 12.dp, vertical = if (isDual) 10.dp else 12.dp),
+                .padding(horizontal = if (isDual) 14.dp else 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -405,7 +406,6 @@ fun FileListRow(
                     Text(
                         model.name,
                         style = typography.bodyLarge,
-                        color = if (strongSelection) colorScheme.onPrimary else Color.Unspecified,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -426,7 +426,7 @@ fun FileListRow(
                     Text(
                         subtitleText,
                         style = typography.bodySmall,
-                        color = if (strongSelection) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

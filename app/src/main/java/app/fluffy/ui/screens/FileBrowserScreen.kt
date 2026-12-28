@@ -1263,7 +1263,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = PaddingValues(8.dp),
+                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(fileRows, key = { f -> f.absolutePath }) { file ->
@@ -1289,7 +1289,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = PaddingValues(8.dp),
+                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(shellRows, key = { e -> e.uri.toString() }) { entry ->
@@ -1315,7 +1315,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = PaddingValues(8.dp),
+                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(docRows, key = { df -> df.uri.toString() }) { df ->
