@@ -185,7 +185,8 @@ suspend fun Context.exportAllForOpenWith(items: List<Pair<Uri, String>>): List<U
 suspend fun Context.openWithExport(
     src: Uri,
     displayName: String,
-    preferMime: Boolean
+    preferMime: Boolean,
+    forceChooser: Boolean = true
 ) {
     val exported = exportForOpenWith(src, displayName)
     val mime = if (preferMime) {
@@ -198,7 +199,12 @@ suspend fun Context.openWithExport(
         clipData = ClipData.newUri(contentResolver, "file", exported)
         if (this@openWithExport !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    startActivity(Intent.createChooser(view, "Open with"))
+    if (forceChooser) startActivity(Intent.createChooser(view, "Open with"))
+    else {
+        // Normal opening follows Android's chosen default. Only explicit Open With forces a chooser.
+        try { startActivity(view) }
+        catch (_: android.content.ActivityNotFoundException) { startActivity(Intent.createChooser(view, "Open with")) }
+    }
 }
 
 // Multiple items (future multi-select “Open with…”)
@@ -530,5 +536,5 @@ suspend fun Context.openContent(
         val used = openWithBuiltInViewer(src, displayName, preferMime)
         if (used) return
     }
-    openWithExport(src, displayName, preferMime)
+    openWithExport(src, displayName, preferMime, forceChooser = forceChooser)
 }
