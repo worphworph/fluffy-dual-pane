@@ -599,24 +599,31 @@ class FileBrowserViewModel(
         openDir(remote.rootUri(connection))
     }
 
+    private fun driveReadError(uri: Uri, error: Throwable?): String? {
+        if (!io.isPrivateDriveUri(uri) || error == null) return null
+        val http = Regex("HTTP [0-9]{3}").find(error.message.orEmpty())?.value
+        val code = http ?: error.javaClass.simpleName
+        return "Google Drive: nie udało się odczytać folderu ($code)"
+    }
+
     fun openRoot(uri: Uri) { // for picked SAF trees; not used for root/shizuku
         viewModelScope.launch {
             val location = BrowseLocation.SAF(uri)
             val st = _state.value
-            val items = withContext(Dispatchers.IO) {
-                runCatching { io.listChildren(uri) }.getOrDefault(emptyList())
-            }
+            val result = withContext(Dispatchers.IO) { runCatching { io.listChildren(uri) } }
+            val error = driveReadError(uri, result.exceptionOrNull())
+            if (error != null) snackbarManager.show(message = error)
             _state.value.selectedItems.clear()
             _state.value = st.copy(
                 createdItemKey = null,
                 currentLocation = location,
                 currentDir = uri,
                 stack = listOf(BrowseLocation.QuickAccess, location),
-                items = filtered(items),
+                items = filtered(result.getOrDefault(emptyList())),
                 shellItems = emptyList(),
                 fileItems = emptyList(),
                 quickAccessItems = emptyList(),
-                error = null
+                error = error
             )
         }
     }
@@ -661,20 +668,20 @@ class FileBrowserViewModel(
                     error = null
                 )
             } else {
-                val safList = withContext(Dispatchers.IO) {
-                    runCatching { io.listChildren(uri) }.getOrDefault(emptyList())
-                }
+                val result = withContext(Dispatchers.IO) { runCatching { io.listChildren(uri) } }
+                val error = driveReadError(uri, result.exceptionOrNull())
+                if (error != null) snackbarManager.show(message = error)
                 _state.value.selectedItems.clear()
                 _state.value = st.copy(
                     createdItemKey = null,
                     currentLocation = BrowseLocation.SAF(uri),
                     currentDir = uri,
                     stack = newStack,
-                    items = filtered(safList),
+                    items = filtered(result.getOrDefault(emptyList())),
                     shellItems = emptyList(),
                     fileItems = emptyList(),
                     quickAccessItems = emptyList(),
-                    error = null
+                    error = error
                 )
             }
         }

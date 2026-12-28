@@ -72,6 +72,7 @@ class SafIo(
     fun listChildren(dir: Uri): List<DocumentFile> {
         return when (dir.scheme) {
             "content" -> {
+                if (isPrivateDriveUri(dir)) return listPrivateDriveChildren(dir)
                 val doc = DocumentFile.fromTreeUri(context, dir) ?: return emptyList()
                 val children = mergeDirectChildren(dir, doc.listFiles().toList())
                 children.sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { it.name?.lowercase() ?: "" })
@@ -83,6 +84,34 @@ class SafIo(
             }
             else -> emptyList()
         }
+    }
+
+    fun isPrivateDriveUri(uri: Uri): Boolean =
+        uri.scheme == "content" && uri.authority == context.packageName + ".private_drive"
+
+    /** Cloud IDs are opaque; never convert them into a device filesystem path.
+     * Query the provider directly so exceptions are not converted to an empty list by DocumentFile.
+     */
+    private fun listPrivateDriveChildren(dir: Uri): List<DocumentFile> {
+        val documentId = if (DocumentsContract.isDocumentUri(context, dir))
+            DocumentsContract.getDocumentId(dir) else DocumentsContract.getTreeDocumentId(dir)
+        val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(dir, documentId)
+        val rows = ArrayList<Triple<DocumentFile, Boolean, String>>()
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val cursor = cr.query(childUri, projection, null, null, null)
+            ?: throw IOException("Drive provider returned no cursor")
+        cursor.use {
+            while (it.moveToNext()) {
+                val uri = DocumentsContract.buildDocumentUriUsingTree(dir, it.getString(0))
+                val doc = DocumentFile.fromSingleUri(context, uri)
+                    ?: throw IOException("Drive document URI unavailable")
+                rows.add(Triple(doc, it.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR,
+                    it.getString(2).orEmpty()))
+            }
+        }
+        return rows.sortedWith(compareBy<Triple<DocumentFile, Boolean, String>> { !it.second }
+            .thenBy { it.third.lowercase() }).map { it.first }
     }
 
     // Some ROMs (e.g. Salute TV) serve a stub DocumentsProvider whose child
