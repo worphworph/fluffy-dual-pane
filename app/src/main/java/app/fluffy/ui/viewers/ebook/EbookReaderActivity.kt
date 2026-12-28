@@ -1,3 +1,5 @@
+@file:OptIn(org.readium.r2.shared.ExperimentalReadiumApi::class, org.readium.r2.shared.DelicateReadiumApi::class)
+
 package app.fluffy.ui.viewers.ebook
 
 import android.app.AlertDialog
