@@ -1,14 +1,12 @@
 package app.fluffy.ui.viewers
 
 import kotlin.math.roundToInt
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.Dialog
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Slider
-import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxWidth
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -43,6 +41,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.Button
@@ -404,8 +404,8 @@ private fun FullscreenPdfViewer(
     var zoomOut: (() -> Unit)? by remember { mutableStateOf(null) }
     var toggleZoom: (() -> Unit)? by remember { mutableStateOf(null) }
     var setCustomZoom: ((Float) -> Unit)? by remember { mutableStateOf(null) }
-    var showZoomControls by remember { mutableStateOf(false) }
-    var zoomSliderScale by remember { mutableFloatStateOf(1f) }
+    var editingPageNumber by remember { mutableStateOf(false) }
+    var zoomTarget by remember(uri) { mutableFloatStateOf(1f) }
     var okHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var okLongTriggered by remember { mutableStateOf(false) }
     var panLeft: (() -> Unit)? by remember { mutableStateOf(null) }
@@ -413,9 +413,35 @@ private fun FullscreenPdfViewer(
     var panUp: (() -> Unit)? by remember { mutableStateOf(null) }
     var panDown: (() -> Unit)? by remember { mutableStateOf(null) }
 
-    val contentFocus = remember { FocusRequester() }
-    val toolbarFocus = remember { FocusRequester() }
-    LaunchedEffect(showZoomControls) { if (!showZoomControls) runCatching { contentFocus.requestFocus() } }
+    val counterFocus = remember { FocusRequester() }
+    val editorFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(editingPageNumber) {
+        if (editingPageNumber) {
+            editorFocus.requestFocus()
+            keyboard?.show()
+        } else counterFocus.requestFocus()
+    }
+    BackHandler(enabled = editingPageNumber) { editingPageNumber = false; keyboard?.hide() }
+
+    fun stepPage(delta: Int) {
+        val page = (pagerState.currentPage + delta).coerceIn(0, pageCount - 1)
+        if (!isNavigating && page != pagerState.currentPage) {
+            isNavigating = true
+            viewerScope.launch {
+                try { pagerState.scrollToPage(page) } finally { isNavigating = false }
+            }
+        }
+    }
+    fun adjustZoom(delta: Float) {
+        val value = (((zoomTarget + delta) * 10f).roundToInt() / 10f).coerceIn(1f, 5f)
+        zoomTarget = value
+        if (value > 1.01f) {
+            calibratedZoom = value
+            zoomPrefs.edit().putFloat("preferred_scale", value).apply()
+        }
+        setCustomZoom?.invoke(value)
+    }
 
     val initialDarkMode = appIsDarkTheme(appSettings)
     var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
@@ -424,20 +450,79 @@ private fun FullscreenPdfViewer(
     AppTheme(settings = appSettings, darkTheme = pdfDarkMode) {
     Scaffold(
         topBar = {
-            Box(modifier = Modifier.onPreviewKeyEvent { event ->
-                if (event.key == Key.DirectionDown) {
-                    if (event.type == KeyEventType.KeyUp) contentFocus.requestFocus()
-                    true
-                } else false
-            }) {
+            Box {
                 TopAppBar(
                     title = {
-                        EditablePageIndicator(
-                            currentPage = pagerState.currentPage,
-                            pageCount = pageCount,
-                            onNavigate = { viewerScope.launch { pagerState.scrollToPage(it) } },
-                            onEditingFinished = { contentFocus.requestFocus() }
-                        )
+                        if (editingPageNumber) {
+                            EditablePageIndicator(
+                                currentPage = pagerState.currentPage,
+                                pageCount = pageCount,
+                                modifier = Modifier.focusRequester(editorFocus),
+                                onNavigate = { viewerScope.launch { pagerState.scrollToPage(it) } },
+                                onEditingFinished = { editingPageNumber = false }
+                            )
+                        } else {
+                            var counterFocused by remember { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(8.dp)
+                            Row(
+                                modifier = Modifier
+                                    .focusRequester(counterFocus)
+                                    .onFocusChanged { counterFocused = it.isFocused }
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = FocusRequester.Cancel
+                                    }
+                                    .onPreviewKeyEvent { ev ->
+                                        val native = ev.nativeKeyEvent
+                                        val center = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                                            native.keyCode == KeyEvent.KEYCODE_ENTER || native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                                        if (center) {
+                                            if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                                                okHoldJob?.cancel()
+                                                okLongTriggered = false
+                                                okHoldJob = viewerScope.launch {
+                                                    kotlinx.coroutines.delay(450L)
+                                                    okLongTriggered = true
+                                                    editingPageNumber = true
+                                                }
+                                            } else if (ev.type == KeyEventType.KeyUp) {
+                                                okHoldJob?.cancel()
+                                                okHoldJob = null
+                                                if (!okLongTriggered && !native.isCanceled) {
+                                                    zoomTarget = if (zoomMode) 1f else calibratedZoom
+                                                    toggleZoom?.invoke()
+                                                }
+                                                okLongTriggered = false
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (ev.key) {
+                                            Key.Plus, Key.NumPadAdd, Key.Equals -> { adjustZoom(0.1f); true }
+                                            Key.Minus, Key.NumPadSubtract -> { adjustZoom(-0.1f); true }
+                                            Key.DirectionUp -> { if (zoomMode) panUp?.invoke() else stepPage(-1); true }
+                                            Key.DirectionDown -> { if (zoomMode) panDown?.invoke() else stepPage(1); true }
+                                            Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(); true } else false
+                                            Key.DirectionRight -> if (zoomMode) { panRight?.invoke(); true } else false
+                                            else -> false
+                                        }
+                                    }
+                                    .focusable(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = (pagerState.currentPage + 1).toString(),
+                                    modifier = Modifier
+                                        .background(if (counterFocused) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), shape)
+                                        .border(if (counterFocused) 2.dp else 1.dp, if (counterFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text("/ $pageCount", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     },
                     navigationIcon = {
                         IconButton(onClick = onClose) {
@@ -445,7 +530,14 @@ private fun FullscreenPdfViewer(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { pdfDarkMode = !pdfDarkMode }, modifier = Modifier.focusRequester(toolbarFocus)) {
+                        IconButton(onClick = { adjustZoom(-0.1f) }) {
+                            Icon(Icons.Filled.Remove, contentDescription = "−")
+                        }
+                        Text("${(zoomTarget * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                        IconButton(onClick = { adjustZoom(0.1f) }) {
+                            Icon(Icons.Filled.Add, contentDescription = "+")
+                        }
+                        IconButton(onClick = { pdfDarkMode = !pdfDarkMode }) {
                             Icon(
                                 imageVector = if (pdfDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                 contentDescription = if (pdfDarkMode) stringResource(R.string.switch_to_light) else stringResource(R.string.switch_to_dark)
@@ -470,95 +562,7 @@ private fun FullscreenPdfViewer(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .focusRequester(contentFocus)
-                .focusable()
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = FocusRequester.Cancel
-                    left = FocusRequester.Cancel
-                    right = FocusRequester.Cancel
-                }
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                .onPreviewKeyEvent { ev ->
-                    val native = ev.nativeKeyEvent
-                    val center = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                        native.keyCode == KeyEvent.KEYCODE_ENTER || native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                    if (center) {
-                        if (ev.type == KeyEventType.KeyDown && native.repeatCount == 0) {
-                            okHoldJob?.cancel()
-                            okLongTriggered = false
-                            okHoldJob = viewerScope.launch {
-                                kotlinx.coroutines.delay(450L)
-                                okLongTriggered = true
-                                zoomSliderScale = currentPageScale.coerceIn(1f, 5f)
-                                showZoomControls = true
-                            }
-                        } else if (ev.type == KeyEventType.KeyUp) {
-                            okHoldJob?.cancel()
-                            okHoldJob = null
-                            if (!okLongTriggered && !native.isCanceled) toggleZoom?.invoke()
-                            okLongTriggered = false
-                        }
-                        return@onPreviewKeyEvent true
-                    }
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (ev.key) {
-                        Key.Back, Key.Escape -> {
-                            onClose(); true
-                        }
-
-                        Key.Plus, Key.NumPadAdd, Key.Equals -> {
-                            zoomIn?.invoke(); true
-                        }
-
-                        Key.Minus, Key.NumPadSubtract -> {
-                            zoomOut?.invoke(); true
-                        }
-
-                        Key.DirectionLeft -> {
-                            if (currentPageScale <= 1.01f) {
-                                if (!isNavigating && pagerState.currentPage > 0) {
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage - 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                }
-                            } else panLeft?.invoke()
-                            true
-                        }
-
-                        Key.DirectionRight -> {
-                            if (currentPageScale <= 1.01f) {
-                                if (!isNavigating && pagerState.currentPage < pageCount - 1) {
-                                    isNavigating = true
-                                    viewerScope.launch {
-                                        try {
-                                            pagerState.scrollToPage(pagerState.currentPage + 1)
-                                        } finally {
-                                            isNavigating = false
-                                        }
-                                    }
-                                }
-                            } else panRight?.invoke()
-                            true
-                        }
-
-                        Key.DirectionUp -> {
-                            if (currentPageScale > 1.01f) panUp?.invoke() else toolbarFocus.requestFocus()
-                            true
-                        }
-
-                        Key.DirectionDown -> {
-                            if (currentPageScale > 1.01f) panDown?.invoke(); true
-                        }
-
-                        else -> false
-                    }
-                },
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
@@ -629,7 +633,7 @@ private fun FullscreenPdfViewer(
                                 animateZoomTo(if (t == minScale) 1f else t)
                             }
                             toggleZoom = {
-                                val zoomingIn = scaleAnim.value <= 1.01f
+                                val zoomingIn = !zoomMode
                                 zoomMode = zoomingIn
                                 animateZoomTo(if (zoomingIn) calibratedZoom else 1f, anchorTop = zoomingIn)
                             }
@@ -656,6 +660,8 @@ private fun FullscreenPdfViewer(
                                             s < 2.75f -> 3f
                                             else -> 1f
                                         }
+                                        zoomTarget = next
+                                        zoomMode = next > 1.01f
                                         animateZoomTo(next, tap = pos)
                                     }
                                 )
@@ -686,61 +692,6 @@ private fun FullscreenPdfViewer(
                     }
                 }
             }
-        }
-    }
-    if (showZoomControls) {
-        val sliderFocus = remember { FocusRequester() }
-        var openingRelease by remember { mutableStateOf(true) }
-        fun applyZoom(value: Float) {
-            zoomSliderScale = value.coerceIn(1f, 5f)
-            if (zoomSliderScale > 1.01f) {
-                calibratedZoom = zoomSliderScale
-                zoomPrefs.edit().putFloat("preferred_scale", calibratedZoom).apply()
-            }
-            setCustomZoom?.invoke(zoomSliderScale)
-        }
-        Dialog(onDismissRequest = { showZoomControls = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.width(300.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = AlertDialogDefaults.containerColor,
-                contentColor = AlertDialogDefaults.textContentColor
-            ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.pdf_zoom_level, (zoomSliderScale * 100f).roundToInt()),
-                        style = MaterialTheme.typography.titleMedium)
-                    Slider(
-                        value = zoomSliderScale,
-                        onValueChange = { applyZoom(it) },
-                        valueRange = 1f..5f,
-                        steps = 39,
-                        modifier = Modifier.fillMaxWidth().focusRequester(sliderFocus).onPreviewKeyEvent { ev ->
-                            val key = ev.nativeKeyEvent
-                            val center = key.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                                key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                            when {
-                                center -> {
-                                    if (ev.type == KeyEventType.KeyDown && key.repeatCount == 0) openingRelease = false
-                                    if (ev.type == KeyEventType.KeyUp) {
-                                        if (!openingRelease) showZoomControls = false
-                                        openingRelease = false
-                                    }
-                                    true
-                                }
-                                ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight -> {
-                                    if (ev.type == KeyEventType.KeyDown) {
-                                        val step = if (ev.key == Key.DirectionLeft) -0.1f else 0.1f
-                                        applyZoom(((zoomSliderScale + step) * 10f).roundToInt() / 10f)
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                    )
-                }
-            }
-            LaunchedEffect(Unit) { runCatching { sliderFocus.requestFocus() } }
         }
     }
     }
