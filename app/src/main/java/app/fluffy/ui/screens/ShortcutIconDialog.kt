@@ -1,203 +1,382 @@
 package app.fluffy.ui.screens
 
-import android.content.SharedPreferences
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.SdCard
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material3.AlertDialogDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.shape.RoundedCornerShape
 import app.fluffy.R
-import org.json.JSONObject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-/** Stable IDs are independent of Compose vectors, translations, and shortcut order. */
-internal object ShortcutIconIds {
-    const val DEFAULT = "bookmark"
-    val all = listOf(DEFAULT, "folder", "folder_open", "home", "storage", "downloads",
-        "documents", "pictures", "music", "movies", "dcim", "cloud", "sd",
-        "archive", "folder_zip", "root", "settings")
-
-    fun normalize(id: String?): String = id?.takeIf { it in all } ?: DEFAULT
-
-    fun update(old: Map<String, String>, key: String, icon: String?): Map<String, String> =
-        if (icon == null || normalize(icon) == DEFAULT) old - key
-        else old + (key to normalize(icon))
+/** Pure navigation logic: no wrap into an unintended row or out of the dialog. */
+internal enum class ShortcutDirection { LEFT, RIGHT, UP, DOWN }
+internal object ShortcutGridNavigation {
+    fun target(index: Int, count: Int, columns: Int, direction: ShortcutDirection): Int? {
+        if(index !in 0 until count || columns <= 0) return null
+        val column=index%columns
+        return when(direction) {
+            ShortcutDirection.LEFT -> if(column>0)index-1 else null
+            ShortcutDirection.RIGHT -> if(column<columns-1 && index<count-1)index+1 else null
+            ShortcutDirection.UP -> if(index>=columns)index-columns else null
+            ShortcutDirection.DOWN -> if((index/columns+1)*columns<count)minOf(index+columns,count-1) else null
+        }
+    }
+}
+private fun direction(key: Key): ShortcutDirection? = when(key) {
+    Key.DirectionLeft -> ShortcutDirection.LEFT
+    Key.DirectionRight -> ShortcutDirection.RIGHT
+    Key.DirectionUp -> ShortcutDirection.UP
+    Key.DirectionDown -> ShortcutDirection.DOWN
+    else -> null
 }
 
-internal const val SHORTCUT_ICONS_PREF = "shortcut_icons_v1"
-
-internal fun readShortcutIcons(prefs: SharedPreferences): Map<String, String> =
-    runCatching {
-        val json = JSONObject(prefs.getString(SHORTCUT_ICONS_PREF, "{}") ?: "{}")
-        json.keys().asSequence().mapNotNull { key ->
-            val icon = ShortcutIconIds.normalize(json.optString(key))
-            if (icon == ShortcutIconIds.DEFAULT) null else key to icon
-        }.toMap()
-    }.getOrDefault(emptyMap())
-
-internal fun encodeShortcutIcons(icons: Map<String, String>): String =
-    JSONObject().apply { icons.forEach { (key, icon) -> put(key, icon) } }.toString()
-
-internal fun shortcutIconVector(id: String?): ImageVector = when (ShortcutIconIds.normalize(id)) {
-    "folder" -> Icons.Default.Folder
-    "folder_open" -> Icons.Default.FolderOpen
-    "home" -> Icons.Default.Home
-    "storage" -> Icons.Default.Storage
-    "downloads" -> Icons.Default.Download
-    "documents" -> Icons.Default.Description
-    "pictures" -> Icons.Default.Image
-    "music" -> Icons.Default.MusicNote
-    "movies" -> Icons.Default.Movie
-    "dcim" -> Icons.Default.CameraAlt
-    "cloud" -> Icons.Default.Cloud
-    "sd" -> Icons.Default.SdCard
-    "archive" -> Icons.Default.Archive
-    "folder_zip" -> Icons.Default.FolderZip
-    "root" -> Icons.Default.Security
-    "settings" -> Icons.Default.Settings
-    else -> Icons.Default.Bookmark
-}
-
-private fun shortcutIconLabel(id: String): Int = when (id) {
-    "folder", "folder_open" -> R.string.folder
-    "home" -> R.string.home
-    "storage" -> R.string.storage
-    "downloads" -> R.string.downloads
-    "documents" -> R.string.documents
-    "pictures" -> R.string.pictures
-    "music" -> R.string.music
-    "movies" -> R.string.movies
-    "dcim" -> R.string.dcim
-    "cloud" -> R.string.shortcut_icon_cloud
-    "sd" -> R.string.shortcut_icon_sd
-    "archive", "folder_zip" -> R.string.archive
-    "root" -> R.string.root_slash
-    "settings" -> R.string.settings
-    else -> R.string.bookmarks
-}
+@Composable
+private fun pickerPolish() = LocalConfiguration.current.locales[0].language == "pl"
 
 @Composable
 internal fun ShortcutIconDialog(
     selectedId: String?,
-    onSelect: (String) -> Unit,
+    selectedColorId: String?,
+    recentColors: List<String>,
+    onSelect: (icon: String, color: String?, recentCustom: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val ids = ShortcutIconIds.all
-    val columns = 6
-    val requesters = remember { List(ids.size) { FocusRequester() } }
-    val selectedIndex = ids.indexOf(ShortcutIconIds.normalize(selectedId))
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        LaunchedEffect(Unit) {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { requesters[selectedIndex].requestFocus() }
+    val polish=pickerPolish()
+    val catalog=ShortcutIconCatalog.groups
+    var category by remember { mutableStateOf(ShortcutIconCatalog.ALL) }
+    var query by remember { mutableStateOf("") }
+    var draftColor by remember(selectedColorId) { mutableStateOf(ShortcutIconColorIds.normalize(selectedColorId)) }
+    var recentCustom by remember { mutableStateOf(false) }
+    var colorPicker by remember { mutableStateOf(false) }
+    val filtered=remember(category,query) { ShortcutIconCatalog.filter(category,query) }
+    val columns=6
+    val gridState=rememberLazyGridState()
+    val categoryState=rememberLazyListState()
+    val requesters=remember(filtered) { List(filtered.size) { FocusRequester() } }
+    val categoryRequesters=remember { List(catalog.size) { FocusRequester() } }
+    val searchRequester=remember { FocusRequester() }
+    val colorRequester=remember { FocusRequester() }
+    val scope=rememberCoroutineScope()
+    val keyboard=LocalSoftwareKeyboardController.current
+    var task by remember { mutableStateOf<Job?>(null) }
+    var initialized by remember { mutableStateOf(false) }
+    val scheme=MaterialTheme.colorScheme
+    val chosenTint=shortcutIconTint(draftColor,scheme)
+
+    fun focusGrid(index: Int) {
+        if(index !in filtered.indices) return
+        task?.cancel()
+        task=scope.launch {
+            if(gridState.layoutInfo.visibleItemsInfo.none { it.index==index })
+                gridState.scrollToItem(index-index%columns)
+            withFrameNanos { }
+            runCatching { requesters[index].requestFocus() }
+        }
+    }
+    fun focusCategory(index: Int) {
+        if(index !in catalog.indices) return
+        task?.cancel()
+        task=scope.launch {
+            if(categoryState.layoutInfo.visibleItemsInfo.none { it.index==index }) categoryState.scrollToItem(index)
+            withFrameNanos { }
+            runCatching { categoryRequesters[index].requestFocus() }
+        }
+    }
+    fun selectedCategoryIndex() = catalog.indexOfFirst { it.id==category }.coerceAtLeast(0)
+    fun selectedIconIndex() = filtered.indexOfFirst { it.id==ShortcutIconIds.normalize(selectedId) }.coerceAtLeast(0)
+    Dialog(onDismissRequest=onDismiss, properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        LaunchedEffect(filtered) {
+            task?.cancel()
+            if(!initialized) {
+                initialized=true
+                if(filtered.isNotEmpty()) {
+                    val initial=selectedIconIndex()
+                    gridState.scrollToItem(initial-initial%columns)
+                    withFrameNanos { }
+                    runCatching { requesters[initial].requestFocus() }
+                }
+            } else if(filtered.isNotEmpty()) gridState.scrollToItem(0)
         }
         Surface(
-            modifier = Modifier.widthIn(max = 530.dp).fillMaxWidth(0.94f),
-            shape = RoundedCornerShape(12.dp),
-            color = AlertDialogDefaults.containerColor,
-            contentColor = AlertDialogDefaults.textContentColor,
-            tonalElevation = AlertDialogDefaults.TonalElevation
+            modifier=Modifier.widthIn(max=650.dp).fillMaxWidth(0.94f),
+            shape=RoundedCornerShape(12.dp),
+            color=AlertDialogDefaults.containerColor,
+            contentColor=AlertDialogDefaults.textContentColor,
+            tonalElevation=AlertDialogDefaults.TonalElevation
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.quick_change_icon), style = MaterialTheme.typography.titleMedium,
-                    color = AlertDialogDefaults.titleContentColor)
-                ids.chunked(columns).forEachIndexed { row, rowIds ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rowIds.forEachIndexed { col, id ->
-                            val index = row * columns + col
-                            var focused by remember { mutableStateOf(false) }
-                            val label = stringResource(shortcutIconLabel(id))
-                            Card(
-                                onClick = { onSelect(id) },
-                                modifier = Modifier.weight(1f).height(70.dp)
-                                    .focusRequester(requesters[index])
-                                    .onFocusChanged { focused = it.isFocused }
-                                    .onPreviewKeyEvent { event ->
-                                        val key = event.key
-                                        if (key != Key.DirectionLeft && key != Key.DirectionRight &&
-                                            key != Key.DirectionUp && key != Key.DirectionDown) return@onPreviewKeyEvent false
-                                        if (event.type == KeyEventType.KeyDown) {
-                                            val next = when (key) {
-                                                Key.DirectionLeft -> if (col > 0) index - 1 else index
-                                                Key.DirectionRight -> if (col < columns - 1 && index < ids.lastIndex) index + 1 else index
-                                                Key.DirectionUp -> if (row > 0) index - columns else index
-                                                Key.DirectionDown -> if ((row + 1) * columns < ids.size) minOf(index + columns, ids.lastIndex) else index
-                                                else -> index
-                                            }
-                                            if (next != index) requesters[next].requestFocus()
-                                        }
-                                        true
-                                    },
-                                colors = CardDefaults.cardColors(containerColor = if (focused)
-                                    MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
-                            ) {
-                                Column(Modifier.fillMaxSize().padding(6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center) {
-                                    Icon(shortcutIconVector(id), contentDescription = label,
-                                        modifier = Modifier.size(27.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text(label, style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        repeat(columns - rowIds.size) {
-                            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween, verticalAlignment=Alignment.CenterVertically) {
+                    Text(stringResource(R.string.quick_change_icon), style=MaterialTheme.typography.titleMedium,
+                        color=AlertDialogDefaults.titleContentColor)
+                    var colorFocused by remember { mutableStateOf(false) }
+                    Card(onClick={ keyboard?.hide(); colorPicker=true },
+                        modifier=Modifier.focusRequester(colorRequester).onFocusChanged { colorFocused=it.isFocused }
+                            .onPreviewKeyEvent { event ->
+                                if(event.key==Key.DirectionDown) {
+                                    if(event.type==KeyEventType.KeyDown) runCatching { searchRequester.requestFocus() }
+                                    true
+                                } else false
+                            },
+                        colors=CardDefaults.cardColors(containerColor=if(colorFocused) scheme.primaryContainer else scheme.surfaceContainerHighest)) {
+                        Row(Modifier.padding(horizontal=10.dp,vertical=6.dp), verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Palette,null,tint=chosenTint)
+                            Text(if(polish)"Kolor ikony" else "Icon color",style=MaterialTheme.typography.labelMedium)
+                            Text(draftColor ?: if(polish)"Auto" else "Auto",style=MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
+                OutlinedTextField(
+                    value=query, onValueChange={ query=it.take(100) }, singleLine=true,
+                    leadingIcon={ Icon(Icons.Default.Search,null) },
+                    label={ Text(if(polish)"Szukaj ikony (np. EPUB, dysk, Drive)" else "Search icons (e.g. EPUB, disk, Drive)") },
+                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+                    keyboardActions=KeyboardActions(onSearch={ keyboard?.hide(); focusGrid(0) }),
+                    modifier=Modifier.fillMaxWidth().focusRequester(searchRequester)
+                        .onPreviewKeyEvent { event ->
+                            when(event.key) {
+                                Key.DirectionUp -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); runCatching { colorRequester.requestFocus() } }; true }
+                                Key.DirectionDown -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); focusCategory(selectedCategoryIndex()) }; true }
+                                else -> false
+                            }
+                        }
+                )
+                LazyRow(state=categoryState,horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
+                    rowItemsIndexed(catalog,key={_,item->item.id}) { index, group ->
+                        var focused by remember { mutableStateOf(false) }
+                        Card(onClick={ category=group.id; keyboard?.hide() },
+                            modifier=Modifier.height(36.dp).focusRequester(categoryRequesters[index]).onFocusChanged {focused=it.isFocused}
+                                .onPreviewKeyEvent { event ->
+                                    val dir=direction(event.key) ?: return@onPreviewKeyEvent false
+                                    if(event.type==KeyEventType.KeyDown) when(dir) {
+                                        ShortcutDirection.LEFT -> focusCategory(index-1)
+                                        ShortcutDirection.RIGHT -> focusCategory(index+1)
+                                        ShortcutDirection.UP -> runCatching { searchRequester.requestFocus() }
+                                        ShortcutDirection.DOWN -> focusGrid(0)
+                                    }
+                                    true
+                                },
+                            colors=CardDefaults.cardColors(containerColor=if(focused) scheme.primaryContainer else scheme.surfaceContainerHighest)) {
+                            Box(Modifier.fillMaxHeight().padding(horizontal=10.dp), contentAlignment=Alignment.Center) {
+                                Text(group.display(polish), style=MaterialTheme.typography.labelMedium,
+                                    fontWeight=if(category==group.id)FontWeight.Bold else FontWeight.Normal,
+                                    color=if(category==group.id)scheme.primary else scheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                Text(if(polish)"Ikony: ${filtered.size} / ${ShortcutIconCatalog.entries.size}" else "Icons: ${filtered.size} / ${ShortcutIconCatalog.entries.size}",
+                    style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                if(filtered.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(280.dp), contentAlignment=Alignment.Center) {
+                        Text(if(polish)"Nie znaleziono ikon" else "No matching icons")
+                    }
+                } else LazyVerticalGrid(
+                    columns=GridCells.Fixed(columns), state=gridState, modifier=Modifier.fillMaxWidth().height(280.dp),
+                    horizontalArrangement=Arrangement.spacedBy(8.dp), verticalArrangement=Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(filtered,key={_,item->item.id}) { index,entry ->
+                        var focused by remember { mutableStateOf(false) }
+                        val legacyLabel=entry.legacyLabel
+                        val label=if(legacyLabel!=null)stringResource(legacyLabel) else entry.display(polish)
+                        Card(onClick={ keyboard?.hide(); onSelect(entry.id,draftColor,recentCustom) },
+                            modifier=Modifier.height(70.dp).focusRequester(requesters[index]).onFocusChanged { focused=it.isFocused }
+                                .onPreviewKeyEvent { event ->
+                                    val dir=direction(event.key) ?: return@onPreviewKeyEvent false
+                                    if(event.type==KeyEventType.KeyDown) {
+                                        val next=ShortcutGridNavigation.target(index,filtered.size,columns,dir)
+                                        if(next!=null)focusGrid(next)
+                                        else if(dir==ShortcutDirection.UP)focusCategory(selectedCategoryIndex())
+                                    }
+                                    true
+                                },
+                            colors=CardDefaults.cardColors(containerColor=if(focused)scheme.primaryContainer else scheme.surfaceContainerHighest)) {
+                            Column(Modifier.fillMaxSize().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+                                Icon(shortcutIconVector(entry.id),contentDescription=label,modifier=Modifier.size(27.dp),tint=chosenTint)
+                                Text(label,style=MaterialTheme.typography.labelSmall,color=scheme.onSurface,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if(colorPicker) ShortcutIconColorDialog(
+            iconId=ShortcutIconIds.normalize(selectedId), selectedColorId=draftColor, recent=recentColors,
+            onChoose={ color, custom -> draftColor=color; recentCustom=custom; colorPicker=false; scope.launch {withFrameNanos{};runCatching{colorRequester.requestFocus()}} },
+            onDismiss={ colorPicker=false; scope.launch {withFrameNanos{};runCatching{colorRequester.requestFocus()}} }
+        )
+    }
+}
+
+@Composable
+private fun ShortcutIconColorDialog(
+    iconId: String, selectedColorId: String?, recent: List<String>,
+    onChoose: (String?, Boolean) -> Unit, onDismiss: () -> Unit
+) {
+    val polish=pickerPolish()
+    val scheme=MaterialTheme.colorScheme
+    val palette=remember(scheme,polish,recent) { shortcutThemePalette(scheme,polish,recent) }
+    var custom by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest={ if(custom)custom=false else onDismiss() },properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        Surface(modifier=Modifier.widthIn(max=630.dp).fillMaxWidth(0.94f),shape=RoundedCornerShape(12.dp),
+            color=AlertDialogDefaults.containerColor,contentColor=AlertDialogDefaults.textContentColor,
+            tonalElevation=AlertDialogDefaults.TonalElevation) {
+            if(custom) ShortcutCustomColorEditor(iconId,selectedColorId,onApply={ onChoose(it,true) },onBack={custom=false})
+            else {
+                val columns=5
+                val state=rememberLazyGridState()
+                val requests=remember(palette){List(palette.size){FocusRequester()}}
+                val customRequest=remember { FocusRequester() }
+                val scope=rememberCoroutineScope()
+                var task by remember { mutableStateOf<Job?>(null) }
+                fun focusItem(index:Int) {
+                    if(index !in palette.indices)return
+                    task?.cancel();task=scope.launch {
+                        if(state.layoutInfo.visibleItemsInfo.none{it.index==index})state.scrollToItem(index-index%columns)
+                        withFrameNanos{}
+                        runCatching{requests[index].requestFocus()}
+                    }
+                }
+                LaunchedEffect(Unit){
+                    val selected=palette.indexOfFirst { it.id==selectedColorId }
+                    if(selected>=0) {state.scrollToItem(selected-selected%columns);withFrameNanos{};runCatching{requests[selected].requestFocus()}}
+                    else {withFrameNanos{};runCatching{customRequest.requestFocus()}}
+                }
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Text(if(polish)"Kolory motywu" else "Theme colors",style=MaterialTheme.typography.titleMedium)
+                    Text(if(polish)"Podgląd na tle kafelka szybkiego dostępu" else "Preview on the Quick Access tile background",
+                        style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                    LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.fillMaxWidth().height(280.dp),
+                        horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                        itemsIndexed(palette,key={_,item->item.id ?: "auto"}) { index,item ->
+                            var focused by remember { mutableStateOf(false) }
+                            val tint=shortcutIconTint(item.id,scheme)
+                            Card(onClick={onChoose(item.id,item.recent)},modifier=Modifier.height(82.dp).focusRequester(requests[index])
+                                .onFocusChanged{focused=it.isFocused}.onPreviewKeyEvent{event->
+                                    val dir=direction(event.key) ?: return@onPreviewKeyEvent false
+                                    if(event.type==KeyEventType.KeyDown){
+                                        val next=ShortcutGridNavigation.target(index,palette.size,columns,dir)
+                                        if(next!=null)focusItem(next)
+                                        else if(dir==ShortcutDirection.DOWN)runCatching{customRequest.requestFocus()}
+                                    }
+                                    true
+                                },colors=CardDefaults.cardColors(containerColor=if(focused)scheme.primaryContainer else scheme.surfaceContainerHighest)){
+                                Column(Modifier.fillMaxSize().padding(4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                                    Surface(color=scheme.surfaceContainerHighest,shape=RoundedCornerShape(6.dp)){
+                                        Box(Modifier.size(32.dp),contentAlignment=Alignment.Center){Icon(shortcutIconVector(iconId),null,tint=tint,modifier=Modifier.size(24.dp))}
+                                    }
+                                    Text(item.label,style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                    Text(item.id ?: if(polish)"Auto" else "Auto",style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                    Button(onClick={custom=true},modifier=Modifier.fillMaxWidth().focusRequester(customRequest)
+                        .onPreviewKeyEvent{event->if(event.key==Key.DirectionUp){if(event.type==KeyEventType.KeyDown)focusItem(palette.lastIndex);true}else false}){
+                        Text(if(polish)"Własny kolor (RGB / HEX)" else "Custom color (RGB / HEX)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, onApply:(String)->Unit, onBack:()->Unit){
+    val polish=pickerPolish()
+    val scheme=MaterialTheme.colorScheme
+    val keyboard=LocalSoftwareKeyboardController.current
+    val initial=selectedColorId ?: shortcutColorHex(scheme.primary)
+    var hex by remember { mutableStateOf(initial) }
+    var lastValid by remember { mutableStateOf(initial) }
+    val parsed=ShortcutIconColorIds.input(hex)
+    val rgb=ShortcutIconColorIds.rgb(parsed ?: lastValid) ?: listOf(0,0,0)
+    val tint=shortcutIconTint(parsed ?: lastValid,scheme)
+    val bg=scheme.surfaceContainerHighest
+    val contrast=(maxOf(tint.luminance(),bg.luminance())+.05f)/(minOf(tint.luminance(),bg.luminance())+.05f)
+    val channelFocus=remember{List(3){FocusRequester()}}
+    val hexFocus=remember{FocusRequester()}
+    val applyFocus=remember{FocusRequester()}
+    LaunchedEffect(Unit){withFrameNanos{};runCatching{channelFocus.first().requestFocus()}}
+    fun adjust(index:Int,delta:Int){
+        val next=rgb.toMutableList();next[index]=(next[index]+delta).coerceIn(0,255)
+        val v=ShortcutIconColorIds.hex(next[0],next[1],next[2]);hex=v;lastValid=v
+    }
+    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(if(polish)"Własny kolor" else "Custom color",style=MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Surface(color=bg,shape=RoundedCornerShape(8.dp)){Box(Modifier.size(64.dp),contentAlignment=Alignment.Center){Icon(shortcutIconVector(iconId),null,tint=tint,modifier=Modifier.size(36.dp))}}
+            Column{Text(parsed ?: lastValid);Text(if(contrast<3f) {if(polish)"Niski kontrast na tle kafelka" else "Low contrast on tile background"} else {if(polish)"Podgląd koloru" else "Color preview"},style=MaterialTheme.typography.labelSmall)}
+        }
+        Text(if(polish)"Strzałki lewo/prawo zmieniają składową. Przytrzymaj, aby przyspieszyć." else "Left/right adjusts each channel. Hold to accelerate.",style=MaterialTheme.typography.labelSmall)
+        val labels=if(polish)listOf("Czerwony","Zielony","Niebieski") else listOf("Red","Green","Blue")
+        labels.forEachIndexed{index,label->
+            var focused by remember{mutableStateOf(false)}
+            Surface(color=if(focused)scheme.primaryContainer else scheme.surfaceContainerHighest,shape=RoundedCornerShape(8.dp),
+                modifier=Modifier.fillMaxWidth().height(40.dp).focusRequester(channelFocus[index]).onFocusChanged{focused=it.isFocused}
+                    .onPreviewKeyEvent{event->
+                        val dir=direction(event.key) ?: return@onPreviewKeyEvent false
+                        if(event.type==KeyEventType.KeyDown)when(dir){
+                            ShortcutDirection.LEFT -> adjust(index,if(event.nativeKeyEvent.repeatCount>7)-8 else -1)
+                            ShortcutDirection.RIGHT -> adjust(index,if(event.nativeKeyEvent.repeatCount>7)8 else 1)
+                            ShortcutDirection.UP -> if(index>0)runCatching{channelFocus[index-1].requestFocus()} else Unit
+                            ShortcutDirection.DOWN -> if(index<2)runCatching{channelFocus[index+1].requestFocus()} else runCatching{hexFocus.requestFocus()}
+                        }
+                        true
+                    }.focusable()){
+                Row(Modifier.fillMaxSize().padding(horizontal=12.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                    Text(label);Text("◀  ${rgb[index]}  ▶",fontWeight=FontWeight.SemiBold)
+                }
+            }
+        }
+        OutlinedTextField(value=hex,onValueChange={ value ->
+            if(value.length<=7 && value.all{it=='#'||it in '0'..'9'||it in 'a'..'f'||it in 'A'..'F'}){
+                hex=value;ShortcutIconColorIds.input(value)?.let{lastValid=it}
+            }
+        },singleLine=true,label={Text("HEX #RRGGBB")},isError=parsed==null,
+            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),
+            keyboardActions=KeyboardActions(onDone={keyboard?.hide();parsed?.let(onApply)}),
+            modifier=Modifier.fillMaxWidth().focusRequester(hexFocus).onPreviewKeyEvent{event->
+                when(event.key){
+                    Key.DirectionUp->{if(event.type==KeyEventType.KeyDown){keyboard?.hide();runCatching{channelFocus[2].requestFocus()}};true}
+                    Key.DirectionDown->{if(event.type==KeyEventType.KeyDown){keyboard?.hide();runCatching{applyFocus.requestFocus()}};true}
+                    else->false
+                }
+            })
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedButton(onClick={keyboard?.hide();onBack()},modifier=Modifier.weight(1f)){Text(if(polish)"Wstecz" else "Back")}
+            Button(onClick={keyboard?.hide();parsed?.let(onApply)},enabled=parsed!=null,modifier=Modifier.weight(1f).focusRequester(applyFocus)
+                .onPreviewKeyEvent{event->if(event.key==Key.DirectionUp){if(event.type==KeyEventType.KeyDown)runCatching{hexFocus.requestFocus()};true}else false}){
+                Text(if(polish)"Użyj koloru" else "Use color")
             }
         }
     }
