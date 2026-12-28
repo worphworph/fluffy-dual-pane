@@ -351,7 +351,7 @@ fun FileBrowserScreen(
         onBack()
     }
 
-    val selectionAllowed = paneRole != PaneRole.TARGET
+    val selectionAllowed = true
     val anySelected = selectionAllowed && (selected.isNotEmpty() || selectedFiles.isNotEmpty())
 
     val isShellDir = state.currentDir?.scheme in listOf("root", "shizuku", "sftp", "ftp", "smb", "webdav")
@@ -1076,7 +1076,7 @@ fun FileBrowserScreen(
                     onOpenContent = onOpenContent,
                     onOpenWith = onOpenWith,
                     onClick = onClick,
-                    onExtractHere = if (paneRole == PaneRole.TARGET) null else onExtractHere,
+                    onExtractHere = onExtractHere,
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
@@ -1093,7 +1093,7 @@ fun FileBrowserScreen(
                     },
                     onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
                         {
-                            contextTargets = if (paneRole == PaneRole.SOURCE && anySelected)
+                            contextTargets = if (paneRole != PaneRole.SINGLE && anySelected)
                                 state.selectedItems.toList() + selectedFiles.map { Uri.fromFile(it) }
                             else listOf(model.uri)
                             contextName = model.name
@@ -1376,7 +1376,7 @@ fun FileBrowserScreen(
                 closeContext(); requestTopBar = true
             }))
             if (targets.isNotEmpty()) {
-            if (paneRole == PaneRole.SOURCE) {
+            if (paneRole != PaneRole.SINGLE) {
                 if (!allSelected && totalItems > 0)
                     add(Triple(Icons.Filled.Checklist, context.getString(R.string.select_all), { closeContext(); toggleSelectAll() }))
                 if (anySelected)
@@ -1389,7 +1389,7 @@ fun FileBrowserScreen(
             }
             add(Triple(Icons.Filled.Info, context.getString(R.string.info), { closeContext(); propertiesUris = targets; showPropertiesDialog = true }))
             if (targets.size == 1) {
-                if (paneRole == PaneRole.SOURCE) {
+                if (paneRole != PaneRole.SINGLE) {
                     add(Triple(Icons.Filled.Edit, context.getString(R.string.rename), {
                         val target = targets.single()
                         val name = getNameForUri(target, currentLocation, state) ?: contextName
@@ -1407,7 +1407,7 @@ fun FileBrowserScreen(
                 }
                 add(Triple(Icons.Filled.OpenWith, context.getString(R.string.open_with), { closeContext(); onOpenWith(targets.single(), "") }))
             }
-            if (paneRole == PaneRole.SOURCE) add(Triple(Icons.Filled.Delete, context.getString(R.string.delete), {
+            if (paneRole != PaneRole.SINGLE) add(Triple(Icons.Filled.Delete, context.getString(R.string.delete), {
                 closeContext()
                 contextDeleteTargets = targets
             }))

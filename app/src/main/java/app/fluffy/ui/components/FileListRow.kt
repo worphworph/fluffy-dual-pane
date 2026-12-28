@@ -320,7 +320,7 @@ fun FileListRow(
     val isDual = paneRole != PaneRole.SINGLE
     var rowFocused by remember { mutableStateOf(false) }
     val rowInteraction = remember { MutableInteractionSource() }
-    val rowSelected = paneRole == PaneRole.SOURCE && selected
+    val rowSelected = paneRole != PaneRole.SINGLE && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
     val rowBackground = when {
         rowSelected && rowFocused -> lerp(selectionGreen, colorScheme.onSurface, 0.18f)
@@ -357,7 +357,8 @@ fun FileListRow(
                             }
                             true
                         }
-                        paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft -> {
+                        (paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft) ||
+                            (paneRole == PaneRole.TARGET && event.key == Key.DirectionRight) -> {
                             if (event.type == KeyEventType.KeyUp) onToggleSelect(!selected)
                             true
                         }

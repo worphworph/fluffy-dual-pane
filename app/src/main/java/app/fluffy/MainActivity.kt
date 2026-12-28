@@ -501,7 +501,7 @@ class MainActivity : AppCompatActivity() {
                                                 else -> Unit
                                             }
                                         },
-                                        directTransfer = paneRole == PaneRole.SOURCE && !s.taskMode,
+                                        directTransfer = paneRole != PaneRole.SINGLE && !s.taskMode,
                                         isPickerMode = isPickerMode && !isTreePickMode && !isCreateDocumentMode,
                                         onPickFile = { uri -> returnPickedFile(uri) },
 
@@ -661,7 +661,7 @@ class MainActivity : AppCompatActivity() {
                                                     QueuedTask.Copy(sources = list.map { it.toString() })
                                                 )
                                             } else {
-                                                if (paneRole == PaneRole.SOURCE && targetDir == null) {
+                                                if (paneRole != PaneRole.SINGLE && targetDir == null) {
                                                     lifecycleScope.launch { snackbar.show(getString(R.string.choose_right_destination)) }
                                                 } else if (targetDir != null && DualPaneTransferPolicy.blocked(list, getCurrentDirUri(paneState), targetDir)) {
                                                     lifecycleScope.launch { snackbar.show(getString(R.string.same_pane_destination)) }
@@ -679,7 +679,7 @@ class MainActivity : AppCompatActivity() {
                                                     QueuedTask.Move(sources = list.map { it.toString() })
                                                 )
                                             } else {
-                                                if (paneRole == PaneRole.SOURCE && targetDir == null) {
+                                                if (paneRole != PaneRole.SINGLE && targetDir == null) {
                                                     lifecycleScope.launch { snackbar.show(getString(R.string.choose_right_destination)) }
                                                 } else if (targetDir != null && DualPaneTransferPolicy.blocked(list, getCurrentDirUri(paneState), targetDir)) {
                                                     lifecycleScope.launch { snackbar.show(getString(R.string.same_pane_destination)) }
@@ -893,7 +893,7 @@ class MainActivity : AppCompatActivity() {
                                                                 .focusRestorer()
                                                                 .focusGroup()
                                                         ) {
-                                                            renderPane(otherVM, rightState, null, activeRight, PaneRole.TARGET, rightContentFocus) {
+                                                            renderPane(otherVM, rightState, getCurrentDirUri(browserState), activeRight, PaneRole.TARGET, rightContentFocus) {
                                                                 focusLeft()
                                                             }
                                                         }
