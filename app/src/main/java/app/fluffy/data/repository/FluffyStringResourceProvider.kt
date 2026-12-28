@@ -14,6 +14,8 @@ import io.github.mlmgames.settings.core.resources.StringResourceProvider
  * and the generated schema never has to carry a resource id.
  */
 private val settingsResources: Map<String, Int> = mapOf(
+    FluffySettingsKeys.SETTING_ENABLE_EBOOK_READER to R.string.setting_enable_ebook_reader,
+    FluffySettingsKeys.SETTING_ENABLE_EBOOK_READER_DESCRIPTION to R.string.setting_enable_ebook_reader_desc,
     FluffySettingsKeys.CATEGORY_APPEARANCE_SETTINGS to R.string.category_appearance_settings,
     FluffySettingsKeys.CATEGORY_ARCHIVES to R.string.category_archives,
     FluffySettingsKeys.CATEGORY_GENERAL_SETTINGS to R.string.category_general_settings,

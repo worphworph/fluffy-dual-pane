@@ -250,6 +250,15 @@ data class AppSettings(
     val preferBuiltInViewers: Boolean = false,
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_ENABLE_EBOOK_READER,
+        descriptionKey = FluffySettingsKeys.SETTING_ENABLE_EBOOK_READER_DESCRIPTION,
+        category = General::class,
+        type = Toggle::class,
+        key = "enable_ebook_reader"
+    )
+    val enableEbookReader: Boolean = false,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES,
         descriptionKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES_DESCRIPTION,
         category = System::class,

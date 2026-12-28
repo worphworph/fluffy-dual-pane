@@ -413,4 +413,15 @@
     <string name="drive_close">Zamknij</string>
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Połącz konto Google i sprawdź dostęp do Mojego dysku.</string>
+    <string name="setting_enable_ebook_reader">Czytnik e-booków (EPUB/CBZ)</string>
+    <string name="setting_enable_ebook_reader_desc">Otwieraj EPUB i CBZ w opcjonalnym czytniku. Pozostałe przeglądarki bez zmian.</string>
+    <string name="ebook_loading">Otwieranie e-booka…</string>
+    <string name="ebook_error">Nie można otworzyć lub odczytać tego e-booka.</string>
+    <string name="ebook_previous">Wstecz</string>
+    <string name="ebook_next">Dalej</string>
+    <string name="ebook_contents">Spis treści</string>
+    <string name="ebook_smaller">Tekst −</string>
+    <string name="ebook_larger">Tekst +</string>
+    <string name="ebook_search">Szukaj</string>
+    <string name="ebook_no_results">Nie znaleziono wyników.</string>
 </resources>

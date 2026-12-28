@@ -469,4 +469,15 @@
     <string name="drive_close">Close</string>
     <string name="setting_google_drive">Google Drive</string>
     <string name="setting_google_drive_desc">Connect a Google account and test access to My Drive.</string>
+    <string name="setting_enable_ebook_reader">E-book reader (EPUB/CBZ)</string>
+    <string name="setting_enable_ebook_reader_desc">Open EPUB and CBZ in the optional built-in reader; other file viewers are unchanged.</string>
+    <string name="ebook_loading">Opening e-book…</string>
+    <string name="ebook_error">Could not open or read this e-book.</string>
+    <string name="ebook_previous">Previous</string>
+    <string name="ebook_next">Next</string>
+    <string name="ebook_contents">Contents</string>
+    <string name="ebook_smaller">Text −</string>
+    <string name="ebook_larger">Text +</string>
+    <string name="ebook_search">Search</string>
+    <string name="ebook_no_results">No matches found.</string>
 </resources>
