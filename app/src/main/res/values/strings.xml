@@ -449,4 +449,7 @@
     <string name="exit_app">Exit app</string>
     <string name="pdf_zoom_level">Zoom: %1$d%%</string>
     <string name="playback_loop">Loop playback</string>
+    <string name="quick_remove_shortcut">Remove shortcut</string>
+    <string name="quick_remove_bookmark">Remove bookmark</string>
+    <string name="quick_move_tile">Move</string>
 </resources>
