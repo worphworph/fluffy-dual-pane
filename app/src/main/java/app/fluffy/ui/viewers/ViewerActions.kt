@@ -49,6 +49,7 @@ fun ViewerActionBar(
     modifier: Modifier = Modifier,
     iconTint: Color = LocalContentColor.current,
     menuFocusRequester: FocusRequester? = null,
+    extraMenuItems: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -70,6 +71,7 @@ fun ViewerActionBar(
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more), tint = iconTint)
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            extraMenuItems?.invoke { menuOpen = false }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.info)) },
                 leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
