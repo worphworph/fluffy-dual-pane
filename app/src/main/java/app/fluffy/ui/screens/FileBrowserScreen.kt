@@ -1370,12 +1370,13 @@ fun FileBrowserScreen(
                         if (chooseArchiveFormat) stringResource(R.string.archive_action)
                         else if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
                         else pluralStringResource(R.plurals.selected_count, targets.size, targets.size),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
                     Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                         actions.forEachIndexed { index, (icon, label, action) ->
+                            val isDeleteAction = label == context.getString(R.string.delete)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1386,8 +1387,8 @@ fun FileBrowserScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(icon, contentDescription = null, tint = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                Text(label, style = MaterialTheme.typography.bodyMedium, color = if (isDeleteAction) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
