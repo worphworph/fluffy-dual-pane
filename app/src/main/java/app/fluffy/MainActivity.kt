@@ -846,7 +846,9 @@ class MainActivity : AppCompatActivity() {
                                                 }
 
                                             }
-                                            if (dualMode && otherVM != null && rightState != null) {
+                                            if (browserState.initialRestorePending || (dualMode && rightState?.initialRestorePending != false)) {
+                                                Box(Modifier.weight(1f).fillMaxWidth())
+                                            } else if (dualMode && otherVM != null && rightState != null) {
                                                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                     val focusColor = MaterialTheme.colorScheme.primary
                                                     val quietColor = MaterialTheme.colorScheme.outlineVariant

@@ -51,6 +51,7 @@ data class QuickAccessItem(
 
 data class FileBrowserState(
     val currentLocation: BrowseLocation? = null,
+    val initialRestorePending: Boolean = true,
     val currentDir: Uri? = null,
     val currentFile: File? = null,
     val stack: List<BrowseLocation> = emptyList(),
@@ -124,10 +125,14 @@ class FileBrowserViewModel(
         val prefs = appContext.getSharedPreferences("panel_locations", Context.MODE_PRIVATE)
         val savedLocation = prefs.getString(panel, null)
         viewModelScope.launch {
-            state.first { it.currentLocation != null }
-            // Do not override an explicit incoming file/folder or the user's navigation.
-            if (restore && savedLocation != null && _state.value.currentLocation is BrowseLocation.QuickAccess) {
-                restoreLocation(savedLocation)
+            try {
+                state.first { it.currentLocation != null }
+                // Do not replace an explicit incoming location or user navigation.
+                if (restore && savedLocation != null && _state.value.currentLocation is BrowseLocation.QuickAccess) {
+                    restoreLocation(savedLocation)
+                }
+            } finally {
+                _state.update { it.copy(initialRestorePending = false) }
             }
             // A temporary missing USB volume or permission must not erase a stored path
             // before the user actively navigates somewhere else.
