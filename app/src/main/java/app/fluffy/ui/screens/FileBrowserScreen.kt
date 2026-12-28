@@ -990,7 +990,7 @@ fun FileBrowserScreen(
                     onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
                         {
                             contextTargets = if (paneRole == PaneRole.SOURCE && anySelected)
-                                selected.toList() + selectedFiles.map { Uri.fromFile(it) }
+                                state.selectedItems.toList() + selectedFiles.map { Uri.fromFile(it) }
                             else listOf(model.uri)
                             contextName = model.name
                             showFileContext = true
