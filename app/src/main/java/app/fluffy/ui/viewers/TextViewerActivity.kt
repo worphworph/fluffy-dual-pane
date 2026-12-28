@@ -1,9 +1,6 @@
 package app.fluffy.ui.viewers
 
 import android.content.Context
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Edit
 import android.net.Uri
 import android.os.Bundle
@@ -57,8 +54,20 @@ class TextViewerActivity : ComponentActivity(), KoinComponent {
 
         setContent {
             val s = settings.settingsFlow.collectAsState(initial = AppSettings()).value
+            val scope = rememberCoroutineScope()
+            var editing by remember { mutableStateOf(false) }
             AppTheme(settings = s) {
-                TextViewerScreen(uri, title, io) { finish() }
+                if (editing) {
+                    TextEditorScreen(
+                        uri = uri,
+                        title = title,
+                        settings = s,
+                        onSettingsChange = { update -> scope.launch { settings.updateSettings(update) } },
+                        onClose = { editing = false }
+                    )
+                } else {
+                    TextViewerScreen(uri, title, io, onEdit = { editing = true }, onClose = { finish() })
+                }
             }
         }
     }
@@ -67,27 +76,18 @@ class TextViewerActivity : ComponentActivity(), KoinComponent {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> Unit) {
+private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onEdit: () -> Unit, onClose: () -> Unit) {
     BackHandler { onClose() }
     val msgTooLarge = stringResource(R.string.file_too_large_preview)
     val msgFailedOpen = stringResource(R.string.failed_to_open)
     var content by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    val context = LocalContext.current
     val editFocus = remember { FocusRequester() }
     val contentFocus = remember { FocusRequester() }
-    val editor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { revision++ }
-    fun editText() {
-        editor.launch(Intent(context, TextEditorActivity::class.java).apply {
-            data = uri
-            putExtra(TextEditorActivity.EXTRA_TITLE, title)
-        })
-    }
 
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(uri, revision) {
+    LaunchedEffect(uri) {
         error = null
         val max = 2 * 1024 * 1024 // 2 MB guard
         runCatching {
@@ -118,7 +118,7 @@ private fun TextViewerScreen(uri: Uri, title: String, io: SafIo, onClose: () -> 
                 title = { Text(title) },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } },
                 actions = {
-                    TextButton(onClick = { editText() }, modifier = Modifier.focusRequester(editFocus).onPreviewKeyEvent { ev ->
+                    TextButton(onClick = onEdit, modifier = Modifier.focusRequester(editFocus).onPreviewKeyEvent { ev ->
                         if (ev.key == Key.DirectionDown && ev.type == KeyEventType.KeyDown && content != null) {
                             contentFocus.requestFocus(); true
                         } else false
