@@ -536,11 +536,11 @@ fun FileBrowserScreen(
                     },
                     navigationIcon = {
                         if (canUp) {
-                            IconButton(onClick = ::goBackWithFocus, modifier = firstToolbarModifier) {
+                            IconButton(onClick = ::goBackWithFocus, modifier = firstToolbarModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
-                            IconButton(onClick = onShowQuickAccess, modifier = firstToolbarModifier) {
+                            IconButton(onClick = onShowQuickAccess, modifier = firstToolbarModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(Icons.Default.Home, contentDescription = stringResource(R.string.home))
                             }
                         }
@@ -550,7 +550,7 @@ fun FileBrowserScreen(
                             // Create dropdown menu (New File / New Folder)
                             if (!pickFolderMode) {
                                 Box {
-                                    IconButton(onClick = { createMenuExpanded = true }, modifier = toolbarFocusModifier) {
+                                    IconButton(onClick = { createMenuExpanded = true }, modifier = toolbarFocusModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                         Icon(Icons.Default.CreateNewFolder, contentDescription = stringResource(R.string.create))
                                     }
                                     DropdownMenu(
@@ -586,7 +586,7 @@ fun FileBrowserScreen(
                                 }
                             }
                             if (totalCount > 0) {
-                                IconButton(onClick = { searchActive = true }, modifier = toolbarFocusModifier) {
+                                IconButton(onClick = { searchActive = true }, modifier = toolbarFocusModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                     Icon(Icons.Default.Search, contentDescription = stringResource(R.string.search))
                                 }
                             }
@@ -595,18 +595,18 @@ fun FileBrowserScreen(
                             currentLocation is BrowseLocation.QuickAccess &&
                             state.canAccessFileSystem
                         ) {
-                            IconButton(onClick = { showStorageInfoDialog = true }, modifier = toolbarFocusModifier) {
+                            IconButton(onClick = { showStorageInfoDialog = true }, modifier = toolbarFocusModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(
                                     Icons.Default.Info,
                                     contentDescription = stringResource(R.string.storage_info)
                                 )
                             }
                         }
-                        IconButton(onClick = onOpenSettings, modifier = toolbarFocusModifier) {
+                        IconButton(onClick = onOpenSettings, modifier = toolbarFocusModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
                         }
                         Box {
-                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = lastToolbarModifier) {
+                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = lastToolbarModifier.dualIconFocus(paneRole != PaneRole.SINGLE)) {
                                 Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more))
                             }
                             DropdownMenu(
@@ -849,6 +849,7 @@ fun FileBrowserScreen(
                                         state = rememberTooltipState(),
                                     ) {
                                         IconButton(
+                                            modifier = Modifier.dualIconFocus(paneRole != PaneRole.SINGLE),
                                             onClick = {
                                                 selected.clear()
                                                 selectedFiles.clear()
@@ -2432,4 +2433,16 @@ fun AnimatedListCard(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) { content() }
     }
+}
+
+
+@Composable
+private fun Modifier.dualIconFocus(enabled: Boolean): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    if (!enabled) return this
+    return this.onFocusChanged { focused = it.isFocused }
+        .background(
+            color = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f) else Color.Transparent,
+            shape = RoundedCornerShape(6.dp)
+        )
 }
