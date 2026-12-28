@@ -286,6 +286,7 @@ fun FileBrowserScreen(
     var bookmarkOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "bookmark_order")) }
     var focusedQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
     var movingQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var quickMovePreview by remember { mutableStateOf<List<String>?>(null) }
     var removeBookmarkTarget by remember { mutableStateOf<Bookmark?>(null) }
     DisposableEffect(quickPrefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
@@ -346,11 +347,14 @@ fun FileBrowserScreen(
         val from = keys.indexOf(origin.key)
         val to = keys.indexOf(target.key)
         if (from >= 0 && to >= 0) {
-            val reordered = keys.toMutableList().apply { add(to, removeAt(from)) }.toList()
+            val preview = quickMovePreview
+            val reordered = if (preview != null && preview.size == keys.size && preview.toSet() == keys.toSet()) preview
+                else keys.toMutableList().apply { add(to, removeAt(from)) }.toList()
             if (origin.isBookmark) bookmarkOrder = reordered else shortcutOrder = reordered
             quickPrefs.edit().putString(if (origin.isBookmark) "bookmark_order" else "shortcut_order", org.json.JSONArray(reordered).toString()).apply()
         }
         movingQuickTile = null
+        quickMovePreview = null
         return true
     }
     var addBookmarkToQuickAccess by remember { mutableStateOf(false) }
@@ -484,6 +488,7 @@ fun FileBrowserScreen(
     BackHandler(enabled = backEnabled && currentLocation is BrowseLocation.QuickAccess && !searchActive &&
         !isPickerMode && !pickFolderMode && !isTreePickMode && !isCreateDocumentMode) {
         movingQuickTile = null
+        quickMovePreview = null
     }
 
     val totalItems = if (isFiltering) visibleCount else totalCount
@@ -1259,6 +1264,8 @@ fun FileBrowserScreen(
                     shortcutOrder = shortcutOrder,
                     bookmarkOrder = bookmarkOrder,
                     movingTile = movingQuickTile,
+                    previewOrder = quickMovePreview,
+                    onPreviewOrder = { quickMovePreview = it },
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     onTileFocused = { focusedQuickTile = it },
@@ -1487,6 +1494,7 @@ fun FileBrowserScreen(
                         closeContext(); removeQuickTile(tile)
                     }))
                     add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.quick_move_tile), {
+                        quickMovePreview = null
                         movingQuickTile = tile
                         closeContext()
                     }))
@@ -1991,6 +1999,8 @@ private fun QuickAccessView(
     shortcutOrder: List<String> = emptyList(),
     bookmarkOrder: List<String> = emptyList(),
     movingTile: QuickTileTarget? = null,
+    previewOrder: List<String>? = null,
+    onPreviewOrder: (List<String>) -> Unit = {},
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     onItemClick: (QuickAccessItem) -> Unit,
@@ -2030,8 +2040,8 @@ private fun QuickAccessView(
         var gridMoveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         val topTiles = uniqueItems.map { QuickTileTarget.System(it) } + pinnedBookmarks.map { QuickTileTarget.Shortcut(it) }
         val savedTiles = customBookmarks.map { QuickTileTarget.Saved(it) }
-        val topKeys = orderedQuickKeys(topTiles.map { it.key }, shortcutOrder)
-        val bookmarkKeys = orderedQuickKeys(savedTiles.map { it.key }, bookmarkOrder)
+        val topKeys = orderedQuickKeys(topTiles.map { it.key }, if (movingTile?.isBookmark == false) previewOrder ?: shortcutOrder else shortcutOrder)
+        val bookmarkKeys = orderedQuickKeys(savedTiles.map { it.key }, if (movingTile?.isBookmark == true) previewOrder ?: bookmarkOrder else bookmarkOrder)
         val byKey = (topTiles + savedTiles).associateBy { it.key }
         val headerKey = "quick_bookmarks_header"
         val allKeys = topKeys + headerKey + bookmarkKeys
@@ -2050,6 +2060,16 @@ private fun QuickAccessView(
             }
         }
 
+        LaunchedEffect(movingTile?.key, previewOrder) {
+            val moving = movingTile ?: return@LaunchedEffect
+            val index = allKeys.indexOf(moving.key)
+            if (index >= 0) {
+                if (quickGridState.layoutInfo.visibleItemsInfo.none { it.key == moving.key }) quickGridState.scrollToItem(index)
+                androidx.compose.runtime.withFrameNanos { }
+                requesters[moving.key]?.let { runCatching { it.requestFocus() } }
+            }
+        }
+
         fun topTileModifier(key: String): Modifier = Modifier
             .focusRequester(requesters.getOrPut(key) { FocusRequester() })
             .onFocusChanged { if (it.isFocused) byKey[key]?.let(onTileFocused) }
@@ -2065,6 +2085,21 @@ private fun QuickAccessView(
                 if (index < 0) return@onPreviewKeyEvent true
                 val column = index % columns
                 val row = index / columns
+                if (movingTile != null) {
+                    val moveIndex = group.indexOf(movingTile.key)
+                    if (moveIndex < 0) return@onPreviewKeyEvent true
+                    val moveColumn = moveIndex % columns
+                    val moveRow = moveIndex / columns
+                    val target = when (direction) {
+                        Key.DirectionLeft -> if (moveColumn > 0) moveIndex - 1 else moveIndex
+                        Key.DirectionRight -> if (moveColumn < columns - 1 && moveIndex < group.lastIndex) moveIndex + 1 else moveIndex
+                        Key.DirectionUp -> if (moveRow > 0) moveIndex - columns else moveIndex
+                        Key.DirectionDown -> if ((moveRow + 1) * columns < group.size) minOf(moveIndex + columns, group.lastIndex) else moveIndex
+                        else -> moveIndex
+                    }
+                    if (target != moveIndex) onPreviewOrder(group.toMutableList().apply { add(target, removeAt(moveIndex)) }.toList())
+                    return@onPreviewKeyEvent true
+                }
                 when (direction) {
                     Key.DirectionUp -> {
                         if (row > 0) focusTile(group[index - columns])
@@ -2111,8 +2146,8 @@ private fun QuickAccessView(
         ) {
             items(topKeys, key = { it }) { key ->
                 when (val tile = byKey.getValue(key)) {
-                    is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), onClick = { tileClick(tile) })
-                    is QuickTileTarget.Shortcut -> BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isQuickShortcut = true,
+                    is QuickTileTarget.System -> QuickAccessCard(item = tile.item, modifier = topTileModifier(key), isMoving = movingTile?.key == key, onClick = { tileClick(tile) })
+                    is QuickTileTarget.Shortcut -> BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isQuickShortcut = true, isMoving = movingTile?.key == key,
                         modifier = topTileModifier(key), onClick = { tileClick(tile) })
                     else -> Unit
                 }
@@ -2127,7 +2162,7 @@ private fun QuickAccessView(
             }
             items(bookmarkKeys, key = { it }) { key ->
                 val tile = byKey.getValue(key) as QuickTileTarget.Saved
-                BookmarkCard(bookmark = tile.bookmark, isEditMode = false, modifier = topTileModifier(key),
+                BookmarkCard(bookmark = tile.bookmark, isEditMode = false, isMoving = movingTile?.key == key, modifier = topTileModifier(key),
                     onClick = { tileClick(tile) })
             }
         }
@@ -2254,14 +2289,16 @@ private fun StorageUsageBar(usedBytes: Long, totalBytes: Long) {
 }
 
 @Composable
-private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun QuickAccessCard(item: QuickAccessItem, modifier: Modifier = Modifier, isMoving: Boolean = false, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .height(100.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (item.enabled) {
+            containerColor = if (isMoving) {
+                androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, 0.28f)
+            } else if (item.enabled) {
                 MaterialTheme.colorScheme.surfaceContainerHighest
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
@@ -2298,6 +2335,7 @@ private fun BookmarkCard(
     bookmark: Bookmark,
     isEditMode: Boolean,
     isQuickShortcut: Boolean = false,
+    isMoving: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -2307,7 +2345,8 @@ private fun BookmarkCard(
             .fillMaxWidth()
             .height(100.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isQuickShortcut) MaterialTheme.colorScheme.surfaceContainerHighest
+            containerColor = if (isMoving) androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.primary, 0.28f)
+            else if (isQuickShortcut) MaterialTheme.colorScheme.surfaceContainerHighest
             else if (isEditMode) MaterialTheme.colorScheme.errorContainer
             else MaterialTheme.colorScheme.secondaryContainer
         )
