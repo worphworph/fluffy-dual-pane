@@ -438,4 +438,5 @@
     <string name="choose_right_destination">Open the destination folder in the right pane.</string>
     <string name="go_to_top_bar">Go to top bar</string>
     <string name="no_visible_files">No visible files in this folder</string>
+    <string name="archive_action">Archive files</string>
 </resources>

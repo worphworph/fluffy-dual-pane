@@ -1226,12 +1226,16 @@ fun FileBrowserScreen(
         val targets = contextTargets
         val contextFocus = remember { FocusRequester() }
         var suppressOpeningRelease by remember { mutableStateOf(true) }
+        var chooseArchiveFormat by remember { mutableStateOf(false) }
         fun closeContext(clearTargets: Boolean = true) {
             showFileContext = false
             if (clearTargets) contextTargets = emptyList()
         }
         fun clearSelection() { selected.clear(); selectedFiles.clear() }
-        val actions = buildList<Triple<ImageVector, String, () -> Unit>> {
+        val actions = if (chooseArchiveFormat) listOf<Triple<ImageVector, String, () -> Unit>>(
+            Triple(Icons.Filled.FolderZip, "ZIP", { closeContext(false); showZipNameDialog = true }),
+            Triple(Icons.Filled.Archive, "7z", { closeContext(false); show7zDialog = true })
+        ) else buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(Icons.Filled.ArrowUpward, context.getString(R.string.go_to_top_bar), {
                 closeContext(); requestTopBar = true
             }))
@@ -1242,8 +1246,7 @@ fun FileBrowserScreen(
                     add(Triple(Icons.Filled.Close, context.getString(R.string.deselect_all), { closeContext(); clearSelection() }))
                 add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.copy_to_other_pane), { closeContext(); onCopySelected(targets) }))
                 add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.move_to_other_pane), { closeContext(); onMoveSelected(targets); clearSelection() }))
-                add(Triple(Icons.Filled.FolderZip, context.getString(R.string.zip), { closeContext(false); showZipNameDialog = true }))
-                add(Triple(Icons.Filled.Archive, "7z", { closeContext(false); show7zDialog = true }))
+                add(Triple(Icons.Filled.FolderZip, context.getString(R.string.archive_action), { chooseArchiveFormat = true }))
                 add(Triple(Icons.Filled.Share, context.getString(R.string.share), { closeContext(); onShareSelected(targets) }))
                 if (trashEnabled) add(Triple(Icons.Filled.Delete, context.getString(R.string.move_to_trash), { closeContext(); onTrashSelected(targets); clearSelection() }))
             }
@@ -1272,8 +1275,8 @@ fun FileBrowserScreen(
                 contextDeleteTargets = targets
             }))
         }
-        Dialog(onDismissRequest = { closeContext() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            LaunchedEffect(Unit) { runCatching { contextFocus.requestFocus() } }
+        Dialog(onDismissRequest = { if (chooseArchiveFormat) chooseArchiveFormat = false else closeContext() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            LaunchedEffect(chooseArchiveFormat) { runCatching { contextFocus.requestFocus() } }
             Surface(
                 modifier = Modifier.width(284.dp).onPreviewKeyEvent { event ->
                     val key = event.nativeKeyEvent
@@ -1294,7 +1297,8 @@ fun FileBrowserScreen(
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Text(
-                        if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
+                        if (chooseArchiveFormat) stringResource(R.string.archive_action)
+                        else if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
                         else pluralStringResource(R.plurals.selected_count, targets.size, targets.size),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
