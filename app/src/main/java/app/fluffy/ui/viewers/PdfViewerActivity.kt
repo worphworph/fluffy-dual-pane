@@ -279,6 +279,7 @@ private fun PdfPageImage(
     scaleForQuality: Float,
     colorMode: PdfColorMode,
     darkModeActive: Boolean,
+    onPageAspect: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var bmp by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
@@ -299,6 +300,10 @@ private fun PdfPageImage(
                     if (bb == b) break
                 }
             }
+    }
+
+    LaunchedEffect(bmp?.width, bmp?.height) {
+        bmp?.let { if (it.height > 0) onPageAspect(it.width.toFloat() / it.height.toFloat()) }
     }
 
     val colorFilter = remember(colorMode, darkModeActive) {
@@ -545,6 +550,7 @@ private fun FullscreenPdfViewer(
                     val maxScale = 5f
                     val scaleAnim = remember(page) { Animatable(1f) }
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
+                    var pageFitHeight by remember(page, vw, vh) { mutableFloatStateOf(vh.toFloat()) }
 
                     LaunchedEffect(page, scaleAnim.value) {
                         if (page == pagerState.currentPage) currentPageScale = scaleAnim.value
@@ -564,11 +570,15 @@ private fun FullscreenPdfViewer(
                         scope.launch { offsetAnim.snapTo(newOffset) }
                     }
 
-                    fun animateZoomTo(target: Float, tap: Offset? = null) {
+                    fun animateZoomTo(target: Float, tap: Offset? = null, anchorTop: Boolean = false) {
                         val startScale = scaleAnim.value
                         val factor = (target / startScale).coerceIn(0.01f, 100f)
                         val startOffset = offsetAnim.value
-                        val targetOffset = if (tap != null) (startOffset - tap) * factor + tap else startOffset
+                        val targetOffset = when {
+                            anchorTop -> Offset(0f, ((target * pageFitHeight - vh) / 2f).coerceAtLeast(0f))
+                            tap != null -> (startOffset - tap) * factor + tap
+                            else -> startOffset
+                        }
                         val spec = tween<Float>(durationMillis = 180)
                         scope.launch {
                             launch { scaleAnim.animateTo(target, spec) }
@@ -585,7 +595,10 @@ private fun FullscreenPdfViewer(
                                 val t = (scaleAnim.value - 0.25f).coerceIn(minScale, maxScale)
                                 animateZoomTo(if (t == minScale) 1f else t)
                             }
-                            toggleZoom = { animateZoomTo(if (scaleAnim.value > 1f) 1f else 2f) }
+                            toggleZoom = {
+                                val zoomingIn = scaleAnim.value <= 1.01f
+                                animateZoomTo(if (zoomingIn) 2f else 1f, anchorTop = zoomingIn)
+                            }
                             panLeft  = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panRight = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(-panStepX, 0f), scaleAnim.value), tween(120)) } }
                             panUp    = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(0f, panStepY), scaleAnim.value), tween(120)) } }
@@ -629,6 +642,7 @@ private fun FullscreenPdfViewer(
                             scaleForQuality = scaleAnim.value,
                             colorMode = colorMode,
                             darkModeActive = pdfDarkMode,
+                            onPageAspect = { aspect -> pageFitHeight = minOf(vh.toFloat(), vw / aspect) },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
