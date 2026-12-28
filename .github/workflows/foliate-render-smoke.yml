@@ -1,0 +1,22 @@
+name: Neutral Foliate render smoke
+on:
+  push:
+    branches: [test-foliate-render]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify preinstalled Chrome and ChromeDriver
+        run: |
+          command -v google-chrome
+          command -v chromedriver
+          google-chrome --version
+          chromedriver --version
+      - name: Exercise exact integrated reader assets against synthetic EPUB
+        run: python3 app/src/test/python/foliate_render_smoke.py
