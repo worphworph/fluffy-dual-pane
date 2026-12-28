@@ -44,3 +44,12 @@
 
 # PDFium JNI classes (upstream keep rule).
 -keep class com.shockwave.** { *; }
+
+# Keep the file browser and task Compose restart groups separate. A Dual14 release
+# merged FileBrowserScreen into TasksScreenKt and crashed in recomposition with
+# Koin Scope cast to Function0. Preserve these two owners and their compiled
+# lambda classes; R8 optimization and shrinking stay enabled elsewhere.
+-keep,allowshrinking class app.fluffy.ui.screens.FileBrowserScreenKt { *; }
+-keep,allowshrinking class app.fluffy.ui.screens.FileBrowserScreenKt$* { *; }
+-keep,allowshrinking class app.fluffy.ui.screens.TasksScreenKt { *; }
+-keep,allowshrinking class app.fluffy.ui.screens.TasksScreenKt$* { *; }
