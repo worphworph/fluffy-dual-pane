@@ -1,0 +1,107 @@
+// Fluffy wrapper around pinned foliate-js, local source only; no native JS bridge.
+import './foliate/view.js'
+
+const view = document.createElement('foliate-view')
+document.body.append(view)
+let revision = 0
+const state = { ready: false, error: '', cfi: '', progress: 0, label: '', toc: [], fixed: false,
+  searchable: false, busy: false, results: [], searchDone: false }
+let searchGeneration = 0
+let turnBusy = false
+const changed = () => { revision++ }
+
+class RangeFile {
+    constructor(name, size, type) { this.name = name; this.size = size; this.type = type }
+    slice(start = 0, end = this.size) {
+        const from = Math.min(this.size, Math.max(0, start < 0 ? this.size + start : start))
+        const to = Math.max(from, Math.min(this.size, end < 0 ? this.size + end : end))
+        return { size: to - from, arrayBuffer: async () => {
+            const response = await fetch('/slice?start=' + Math.trunc(from) + '&end=' + Math.trunc(to), { cache: 'no-store' })
+            if (!response.ok) throw new Error('Reading file range failed: ' + response.status)
+            return response.arrayBuffer()
+        } }
+    }
+    arrayBuffer() { return this.slice(0, this.size).arrayBuffer() }
+}
+const flatten = (items, depth = 0) => (items ?? []).flatMap(item => [
+    { label: String(item.label ?? ''), target: String(item.href ?? ''), depth },
+    ...flatten(item.subitems, depth + 1)
+]).filter(item => item.target)
+function style(scale, dark) {
+    document.body.classList.toggle('dark', dark)
+    if (!view.renderer) return
+    if (view.isFixedLayout) {
+        view.renderer.setAttribute('zoom', scale <= 1 ? 'fit-page' : String(scale))
+    } else {
+        const bg = dark ? '#101010' : '#fff', fg = dark ? '#f0f0f0' : '#151515'
+        // Keep embedded illustrations in their natural colors.
+        view.renderer.setStyles('html{font-size:' + Math.round(scale * 100) + '%!important;background:' + bg +
+            '!important;color:' + fg + '!important}body{background:' + bg + '!important;color:' + fg + '!important}')
+    }
+}
+view.addEventListener('external-link', event => event.preventDefault())
+view.addEventListener('relocate', event => {
+    const detail = event.detail
+    state.cfi = typeof detail.cfi === 'string' ? detail.cfi : ''
+    state.progress = Number(detail.fraction ?? 0)
+    state.label = String(detail.tocItem?.label ?? '')
+    changed()
+})
+
+async function open(name, size, type, lastLocation, scale, dark) {
+    try {
+        await view.open(new RangeFile(name.toLowerCase(), size, type))
+        state.fixed = view.isFixedLayout
+        state.searchable = !!view.book.sections?.some(section => typeof section.createDocument === 'function')
+        state.toc = flatten(view.book.toc)
+        if (!state.toc.length) state.toc = (view.book.sections ?? []).map((_, index) =>
+            ({ label: String(index + 1), target: '#index:' + index, depth: 0 }))
+        style(scale, dark)
+        try { await view.init({ lastLocation: lastLocation || undefined }) }
+        catch (_) { await view.init({}) }
+        state.ready = true
+    } catch (error) {
+        // Do not expose source paths or book contents in the error UI.
+        state.error = 'open_failed'
+    }
+    changed()
+}
+async function turn(direction) {
+    if (!state.ready || turnBusy) return
+    turnBusy = true
+    try { if (direction < 0) await view.prev(); else await view.next() }
+    catch (_) { state.error = 'navigation_failed'; changed() }
+    finally { turnBusy = false }
+}
+async function go(target) {
+    if (!state.ready) return
+    try { await view.goTo(target.startsWith('#index:') ? Number(target.slice(7)) : target) }
+    catch (_) { state.error = 'navigation_failed'; changed() }
+}
+async function find(query) {
+    const generation = ++searchGeneration
+    state.results = []; state.busy = true; state.searchDone = false; changed()
+    try {
+        for await (const result of view.search({ query })) {
+            if (generation !== searchGeneration) break
+            const records = result.subitems ?? (result.cfi ? [result] : [])
+            for (const entry of records) {
+                if (state.results.length >= 100) break
+                const snippet = entry.excerpt
+                state.results.push({ target: entry.cfi, label: [snippet?.pre, snippet?.match, snippet?.post].filter(Boolean).join(' ') || result.label || entry.cfi, depth: 0 })
+            }
+            if (records.length) changed()
+            if (state.results.length >= 100) break
+        }
+    } catch (_) { /* The result list may be empty for image-only books. */ }
+    finally { if (generation === searchGeneration) { state.busy = false; state.searchDone = true; changed() } }
+}
+function cancelSearch() {
+    ++searchGeneration
+    state.busy = false
+    changed()
+}
+function snapshot(previous) {
+    return revision === previous ? null : JSON.stringify({ revision, ...state })
+}
+window.fluffyReader = { open, turn, go, style, find, cancelSearch, snapshot }

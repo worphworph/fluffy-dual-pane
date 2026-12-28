@@ -238,6 +238,10 @@
             android:label="@string/setting_enable_integrated_reader"
             android:exported="false" />
         <activity
+            android:name=".ui.viewers.integrated.FoliateReaderActivity"
+            android:label="@string/setting_enable_integrated_reader"
+            android:exported="false" />
+        <activity
             android:name=".ui.viewers.integrated.IntegratedEbookActivity"
             android:label="@string/setting_enable_integrated_reader"
             android:exported="false" />

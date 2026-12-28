@@ -1,0 +1,485 @@
+package app.fluffy.ui.viewers.integrated
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import app.fluffy.R
+import app.fluffy.data.repository.AppSettings
+import app.fluffy.data.repository.SettingsRepository
+import app.fluffy.ui.theme.AppTheme
+import app.fluffy.ui.theme.appIsDarkTheme
+import java.io.ByteArrayInputStream
+import java.security.MessageDigest
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+private const val HOST = "fluffy-reader.invalid"
+private const val ORIGIN = "https://fluffy-reader.invalid"
+private const val ENTRY_URL = "$ORIGIN/static/reader.html"
+
+private val trustedAssets = setOf(
+        "reader.html",
+        "reader.css",
+        "reader.js",
+        "foliate/view.js",
+        "foliate/epubcfi.js",
+        "foliate/progress.js",
+        "foliate/overlayer.js",
+        "foliate/text-walker.js",
+        "foliate/vendor/zip.js",
+        "foliate/epub.js",
+        "foliate/comic-book.js",
+        "foliate/fb2.js",
+        "foliate/mobi.js",
+        "foliate/vendor/fflate.js",
+        "foliate/fixed-layout.js",
+        "foliate/paginator.js",
+        "foliate/search.js",
+        "foliate/tts.js"
+)
+private const val CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; media-src 'self' blob: data:; frame-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+
+private data class ReaderEntry(val title: String, val target: String, val depth: Int)
+private data class FoliateState(
+    val revision: Int = -1,
+    val ready: Boolean = false,
+    val error: String = "",
+    val cfi: String = "",
+    val progress: Double = 0.0,
+    val label: String = "",
+    val toc: List<ReaderEntry> = emptyList(),
+    val searchable: Boolean = false,
+    val fixed: Boolean = false,
+    val busy: Boolean = false,
+    val searchDone: Boolean = false,
+    val results: List<ReaderEntry> = emptyList()
+) {
+    companion object {
+        fun parse(obj: JSONObject) = FoliateState(
+            revision = obj.optInt("revision", -1), ready = obj.optBoolean("ready"),
+            error = obj.optString("error"), cfi = obj.optString("cfi"),
+            progress = obj.optDouble("progress", 0.0).coerceIn(0.0, 1.0), label = obj.optString("label"),
+            toc = entries(obj.optJSONArray("toc")), searchable = obj.optBoolean("searchable"), fixed = obj.optBoolean("fixed"),
+            busy = obj.optBoolean("busy"), searchDone = obj.optBoolean("searchDone"),
+            results = entries(obj.optJSONArray("results"))
+        )
+        private fun entries(array: JSONArray?): List<ReaderEntry> = if (array == null) emptyList() else
+            (0 until array.length()).mapNotNull { i ->
+                val item = array.optJSONObject(i) ?: return@mapNotNull null
+                item.optString("target").takeIf { it.isNotBlank() }?.let {
+                    ReaderEntry(item.optString("label").ifBlank { it }, it, item.optInt("depth", 0))
+                }
+            }
+    }
+}
+
+/** Foliate JS reader is created only by the opt-in route, and disposed on leaving. */
+class FoliateReaderActivity : ComponentActivity(), KoinComponent {
+    private val settings: SettingsRepository by inject()
+    private val prefs by lazy { getSharedPreferences("integrated_foliate", MODE_PRIVATE) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val toolbarFocus = FocusRequester()
+    private var source by mutableStateOf<FoliateBookSource?>(null)
+    private var openFailed by mutableStateOf(false)
+    private var state by mutableStateOf(FoliateState())
+    private var webView: WebView? = null
+    private var active = false
+    private var started = false
+    private var lastSavedCfi = ""
+    private var scale by mutableStateOf(1.0)
+    private var dark by mutableStateOf<Boolean?>(null)
+    private var initialDark = false
+    private lateinit var uri: Uri
+    private lateinit var fileName: String
+    private lateinit var identity: String
+    private lateinit var progressKey: String
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(ContextCompat.getContextForLanguage(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        uri = intent.data ?: run { finish(); return }
+        fileName = intent.getStringExtra("name").orEmpty()
+        identity = intent.getStringExtra("source") ?: uri.toString()
+        progressKey = "cfi:" + MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        lastSavedCfi = prefs.getString(progressKey, "").orEmpty()
+        val comic = fileName.endsWith(".cbz", true)
+        scale = prefs.getFloat(if (comic) "scale_fixed" else "scale", 1f).toDouble()
+            .coerceIn(if (comic) 1.0 else 0.7, if (comic) 5.0 else 2.5)
+        dark = if (prefs.contains("dark")) prefs.getBoolean("dark", false) else null
+        setContent {
+            val appSettings = settings.settingsFlow.collectAsState(initial = AppSettings()).value
+            val darkMode = dark ?: appIsDarkTheme(appSettings)
+            initialDark = darkMode
+            AppTheme(settings = appSettings, darkTheme = darkMode) { ReaderScreen(darkMode) }
+        }
+        lifecycleScope.launch {
+            var prepared: FoliateBookSource? = null
+            try {
+                withContext(Dispatchers.IO) { prepared = FoliateBookSource.open(this@FoliateReaderActivity, uri) }
+                source = prepared
+                prepared = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                openFailed = true
+            } finally { prepared?.close() }
+        }
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val view = webView ?: return
+            if (!active) return
+            view.evaluateJavascript("window.fluffyReader ? window.fluffyReader.snapshot(${state.revision}) : null") { raw ->
+                if (webView !== view || !active || raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+                runCatching {
+                    val json = JSONTokener(raw).nextValue() as? String ?: return@runCatching
+                    state = FoliateState.parse(JSONObject(json))
+                    if (state.ready && state.cfi.isNotBlank() && state.cfi != lastSavedCfi) {
+                        lastSavedCfi = state.cfi
+                        prefs.edit().putString(progressKey, state.cfi).apply()
+                    }
+                }
+            }
+            handler.postDelayed(this, if (state.busy) 250 else 500)
+        }
+    }
+
+    private fun startPoll() {
+        handler.removeCallbacks(tick)
+        if (active && webView != null) handler.post(tick)
+    }
+    private fun runJs(command: String) {
+        webView?.evaluateJavascript("if(window.fluffyReader){window.fluffyReader.$command}", null)
+    }
+    private fun go(target: String) = runJs("go(${JSONObject.quote(target)})")
+    private fun turn(delta: Int) = runJs("turn($delta)")
+    private fun applyStyle(value: Double, darkMode: Boolean) = runJs("style($value,$darkMode)")
+    private fun changeScale(delta: Double, darkMode: Boolean) {
+        scale = (scale + delta).coerceIn(if (state.fixed) 1.0 else .7, if (state.fixed) 5.0 else 2.5)
+        prefs.edit().putFloat(if (state.fixed) "scale_fixed" else "scale", scale.toFloat()).apply()
+        applyStyle(scale, darkMode)
+    }
+    private fun sourceMime(): String = when {
+        fileName.endsWith(".cbz", true) -> "application/vnd.comicbook+zip"
+        fileName.endsWith(".fb2.zip", true) || fileName.endsWith(".fbz", true) -> "application/x-zip-compressed-fb2"
+        fileName.endsWith(".fb2", true) -> "application/x-fictionbook+xml"
+        else -> "application/octet-stream"
+    }
+
+    private fun ownOrigin(url: Uri): Boolean = url.scheme == "https" && url.host == HOST && url.port in listOf(-1, 443)
+
+    private fun errorResponse(code: Int, message: String): WebResourceResponse =
+        WebResourceResponse("text/plain", "UTF-8", code, message, mapOf("Cache-Control" to "no-store"),
+            ByteArrayInputStream(message.toByteArray()))
+
+    private fun localRequest(request: WebResourceRequest, book: FoliateBookSource): WebResourceResponse? {
+        val url = request.url
+        if (url.scheme == "blob" || url.scheme == "data") return null
+        if (!ownOrigin(url) || request.method != "GET") return errorResponse(403, "Forbidden")
+        return try {
+            if (url.path == "/slice") {
+                val start = url.getQueryParameter("start")?.toLongOrNull() ?: return errorResponse(400, "Invalid range")
+                val end = url.getQueryParameter("end")?.toLongOrNull() ?: return errorResponse(400, "Invalid range")
+                if (!BookRange.valid(start, end, book.size)) return errorResponse(416, "Range not satisfiable")
+                WebResourceResponse("application/octet-stream", null, 200, "OK",
+                    mapOf("Cache-Control" to "no-store", "Content-Length" to (end - start).toString()),
+                    book.stream(start, end))
+            } else {
+                val asset = url.path?.removePrefix("/static/").orEmpty()
+                if (url.path?.startsWith("/static/") != true || asset !in trustedAssets)
+                    return errorResponse(404, "Not found")
+                val mime = when {
+                    asset.endsWith(".html") -> "text/html"
+                    asset.endsWith(".css") -> "text/css"
+                    else -> "text/javascript"
+                }
+                WebResourceResponse(mime, "UTF-8", 200, "OK",
+                    mapOf("Content-Security-Policy" to CSP, "X-Content-Type-Options" to "nosniff", "Cache-Control" to "no-store"),
+                    assets.open("integrated-reader/$asset"))
+            }
+        } catch (_: Exception) { errorResponse(500, "Read failed") }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(book: FoliateBookSource): WebView = WebView(this).apply {
+        webView = this
+        this.settings.javaScriptEnabled = true
+        this.settings.allowFileAccess = false
+        this.settings.allowContentAccess = false
+        this.settings.javaScriptCanOpenWindowsAutomatically = false
+        this.settings.domStorageEnabled = false
+        this.settings.setSupportMultipleWindows(false)
+        this.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                localRequest(request, book)
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                if (request.isForMainFrame) request.url.toString() != ENTRY_URL
+                else !ownOrigin(request.url) && request.url.scheme !in setOf("blob", "data")
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url != ENTRY_URL || started) return
+                startEngine(view, book)
+            }
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (request.isForMainFrame) openFailed = true
+            }
+        }
+        setOnKeyListener { _, code, event ->
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        when (code) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> turn(-1)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> turn(1)
+                            else -> runCatching { toolbarFocus.requestFocus() }
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        loadUrl(ENTRY_URL)
+        startPoll()
+    }
+
+    private fun startEngine(view: WebView, book: FoliateBookSource, attempt: Int = 0) {
+        if (webView !== view || started) return
+        view.evaluateJavascript("typeof window.fluffyReader === 'object'") { ready ->
+            if (webView !== view || started) return@evaluateJavascript
+            if (ready == "true") {
+                started = true
+                val args = listOf(JSONObject.quote(fileName), book.size.toString(), JSONObject.quote(sourceMime()),
+                    JSONObject.quote(lastSavedCfi), scale.toString(), initialDark.toString()).joinToString(",")
+                runJs("open($args)")
+                view.requestFocus()
+            } else if (attempt < 20) {
+                handler.postDelayed({ startEngine(view, book, attempt + 1) }, 150)
+            } else openFailed = true
+        }
+    }
+
+    private fun disposeWebView(view: WebView) {
+        if (webView !== view) return
+        webView = null
+        started = false
+        handler.removeCallbacks(tick)
+        view.stopLoading()
+        view.destroy()
+    }
+
+    private fun fallback() {
+        if (!fileName.endsWith(".epub", true) && !fileName.endsWith(".cbz", true)) return
+        startActivity(Intent(this, IntegratedEbookActivity::class.java).apply {
+            data = uri
+            putExtra("name", fileName)
+            putExtra("source", identity)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        finish()
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun ReaderScreen(darkMode: Boolean) {
+        var menuOpen by remember { mutableStateOf(false) }
+        var bookmarkOpen by remember { mutableStateOf(false) }
+        var outlineOpen by remember { mutableStateOf(false) }
+        var searchOpen by remember { mutableStateOf(false) }
+        val failed = openFailed || state.error == "open_failed"
+        Scaffold(topBar = {
+            TopAppBar(
+                modifier = Modifier.onPreviewKeyEvent { e ->
+                    if (e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
+                        webView?.requestFocus()
+                        true
+                    } else e.key == Key.DirectionDown && e.type == KeyEventType.KeyUp
+                },
+                title = { Text(if (state.ready) "${(state.progress * 100).roundToInt()}% · $fileName" else fileName,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = { finish() }, modifier = Modifier.focusRequester(toolbarFocus)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } },
+                actions = {
+                    IconButton(enabled = state.ready, onClick = {
+                        changeScale(-.15, darkMode)
+                    }) { Icon(Icons.Filled.Remove, contentDescription = "−") }
+                    Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                    IconButton(enabled = state.ready, onClick = {
+                        changeScale(.15, darkMode)
+                    }) { Icon(Icons.Filled.Add, contentDescription = "+") }
+                    IconButton(enabled = state.ready, onClick = {
+                        dark = !darkMode; prefs.edit().putBoolean("dark", !darkMode).apply()
+                        applyStyle(scale, !darkMode)
+                    }) {
+                        Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                            contentDescription = stringResource(if (darkMode) R.string.switch_to_light else R.string.switch_to_dark))
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            val close = { menuOpen = false }
+                            ReaderBookmarkMenuItem(close, state.ready && state.cfi.isNotBlank()) { bookmarkOpen = true }
+                            ReaderFeatureMenuItem(Icons.Filled.List, R.string.ebook_contents, close, state.ready) { outlineOpen = true }
+                            if (state.searchable) ReaderFeatureMenuItem(Icons.Filled.Search, R.string.ebook_search, close, state.ready) { searchOpen = true }
+                        }
+                    }
+                }
+            )
+        }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                val book = source
+                if (book != null && !failed) {
+                    AndroidView(factory = { createWebView(book) }, modifier = Modifier.fillMaxSize(),
+                        onRelease = ::disposeWebView)
+                }
+                if (failed) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.ebook_error))
+                        if (fileName.endsWith(".epub", true) || fileName.endsWith(".cbz", true)) {
+                            Button(onClick = ::fallback) { Text(stringResource(R.string.reader_use_fallback)) }
+                        }
+                        TextButton(onClick = { finish() }) { Text(stringResource(R.string.close)) }
+                    }
+                } else if (!state.ready) CircularWavyProgressIndicator()
+            }
+        }
+        if (bookmarkOpen && state.cfi.isNotBlank()) ReaderBookmarksForDocument(
+            documentId = identity, currentPosition = ReaderPosition(ReaderPositionKind.FOLIATE_CFI, state.cfi),
+            currentTitle = state.label, onOpen = { go(it.value); webView?.requestFocus() },
+            onDismiss = { bookmarkOpen = false; webView?.requestFocus() })
+        if (outlineOpen) AlertDialog(
+            onDismissRequest = { outlineOpen = false; webView?.requestFocus() },
+            title = { Text(stringResource(R.string.ebook_contents)) },
+            text = { LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(state.toc) { item -> TextButton(onClick = {
+                    go(item.target); outlineOpen = false; webView?.requestFocus()
+                }) { Text(item.title, modifier = Modifier.padding(start = (item.depth.coerceAtMost(5) * 12).dp)) } }
+            } },
+            confirmButton = { TextButton(onClick = { outlineOpen = false; webView?.requestFocus() }) { Text(stringResource(R.string.close)) } }
+        )
+        if (searchOpen) {
+            var query by remember { mutableStateOf("") }
+            fun closeSearch() { runJs("cancelSearch()"); searchOpen = false; webView?.requestFocus() }
+            AlertDialog(
+                onDismissRequest = ::closeSearch,
+                title = { Text(stringResource(R.string.ebook_search)) },
+                text = { Column {
+                    OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(enabled = query.isNotBlank() && !state.busy, onClick = { runJs("find(${JSONObject.quote(query.trim())})") }) {
+                        Text(stringResource(R.string.ebook_search))
+                    }
+                    if (state.busy) CircularWavyProgressIndicator()
+                    if (state.searchDone && state.results.isEmpty()) Text(stringResource(R.string.ebook_no_results))
+                    LazyColumn(Modifier.heightIn(max = 250.dp)) {
+                        items(state.results) { item -> TextButton(onClick = {
+                            go(item.target); closeSearch()
+                        }) { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
+                    }
+                } },
+                confirmButton = { TextButton(onClick = ::closeSearch) { Text(stringResource(R.string.close)) } }
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        active = true
+        webView?.onResume()
+        startPoll()
+    }
+    override fun onPause() {
+        active = false
+        handler.removeCallbacks(tick)
+        webView?.onPause()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        active = false
+        handler.removeCallbacks(tick)
+        webView?.let(::disposeWebView)
+        source?.close()
+        source = null
+        super.onDestroy()
+    }
+}

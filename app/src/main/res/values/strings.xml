@@ -509,5 +509,6 @@
     <string name="reader_bookmark_location">Saved position</string>
     <string name="reader_bookmark_remove">Remove bookmark</string>
     <string name="setting_enable_integrated_reader">Integrated reader (experimental)</string>
-    <string name="setting_enable_integrated_reader_desc">Use the new internal PDF, EPUB and CBZ reader. Switching off retains the existing readers.</string>
+    <string name="setting_enable_integrated_reader_desc">Use the new internal PDF, EPUB, CBZ, MOBI, AZW3 and FB2 reader. Switching off retains the existing readers.</string>
+    <string name="reader_use_fallback">Open with the previous ebook reader</string>
 </resources>

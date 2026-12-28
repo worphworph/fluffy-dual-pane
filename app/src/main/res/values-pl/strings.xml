@@ -453,5 +453,6 @@
     <string name="reader_bookmark_location">Zapisane miejsce</string>
     <string name="reader_bookmark_remove">Usuń zakładkę</string>
     <string name="setting_enable_integrated_reader">Zintegrowany czytnik (eksperymentalny)</string>
-    <string name="setting_enable_integrated_reader_desc">Używaj nowego czytnika PDF, EPUB i CBZ. Wyłączenie zachowuje dotychczasowe czytniki.</string>
+    <string name="setting_enable_integrated_reader_desc">Używaj nowego czytnika PDF, EPUB, CBZ, MOBI, AZW3 i FB2. Wyłączenie zachowuje dotychczasowe czytniki.</string>
+    <string name="reader_use_fallback">Otwórz w poprzednim czytniku e-booków</string>
 </resources>
