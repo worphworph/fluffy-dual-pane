@@ -167,6 +167,8 @@ import app.fluffy.ui.components.PaneRole
 import app.fluffy.ui.components.TvDialogScrollBox
 import app.fluffy.ui.components.toRowModel
 import app.fluffy.ui.dialogs.AddBookmarkDialog
+import app.fluffy.ui.viewers.DirectoryImageSelection
+import app.fluffy.ui.viewers.DirectoryImageEntry
 import app.fluffy.viewmodel.BrowseLocation
 import app.fluffy.viewmodel.FileBrowserState
 import app.fluffy.util.UiFormat.formatDate
@@ -217,6 +219,7 @@ fun FileBrowserScreen(
     onOpenTasks: () -> Unit,
     onAddBookmark: (String) -> Unit = {},
     onOpenContent: (Uri, String) -> Unit = { _, _ -> },
+    onOpenImageSet: ((List<Uri>, Int, String) -> Unit)? = null,
     onOpenWith: (Uri, String) -> Unit = { _, _ -> },
     onOpenArchive: (Uri) -> Unit,
     onOpenRecursiveSearch: (Uri) -> Unit = {},
@@ -1392,7 +1395,30 @@ fun FileBrowserScreen(
                                 if (file != null) onOpenFile(file) else onOpenDir(model.uri)
                             },
                             onOpenArchive = { onOpenArchive(model.uri) },
-                            onOpenContent = { _, _ -> onOpenContent(model.uri, model.name) },
+                            onOpenContent = { _, _ ->
+                                val openImageSet = onOpenImageSet
+                                if (openImageSet != null && model.isImage && !model.isDir &&
+                                    model.uri.scheme in setOf("file", "content") && !isShellDir) {
+                                    // Existing filtered, sorted rows from this pane; no second directory scan.
+                                    val selected = model.uri.toString()
+                                    scope.launch {
+                                        val selection = withContext(Dispatchers.IO) {
+                                            val entries = if (isFileSystemDir) fileRows.map { file ->
+                                                DirectoryImageEntry(Uri.fromFile(file).toString(), !file.isDirectory &&
+                                                    FileSystemAccess.getMimeType(file.name).startsWith("image/"))
+                                            } else docRows.map { doc ->
+                                                val image = runCatching {
+                                                    !doc.isDirectory && (doc.type?.startsWith("image/") == true ||
+                                                        FileSystemAccess.getMimeType(doc.name.orEmpty()).startsWith("image/"))
+                                                }.getOrDefault(false)
+                                                DirectoryImageEntry(doc.uri.toString(), image)
+                                            }
+                                            DirectoryImageSelection.fromVisible(entries, selected)
+                                        }
+                                        openImageSet(selection.uris.map(Uri::parse), selection.selectedIndex, model.name)
+                                    }
+                                } else onOpenContent(model.uri, model.name)
+                            },
                             onOpenWith = { _, _ -> onOpenWith(model.uri, model.name) },
                             onClick = when {
                                 pickFolderMode -> {

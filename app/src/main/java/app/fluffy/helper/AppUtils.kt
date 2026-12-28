@@ -146,14 +146,17 @@ private fun ContentResolver.clipForAll(label: String, uris: List<Uri>): ClipData
     return clip
 }
 
-fun Context.launchImageViewer(uris: List<Uri>, startIndex: Int = 0, title: String? = null) {
+fun Context.launchImageViewer(uris: List<Uri>, startIndex: Int = 0, title: String? = null, directorySnapshot: Boolean = false) {
     if (uris.isEmpty()) return
     val intent = Intent(this, ImageViewerActivity::class.java).apply {
         putStringArrayListExtra(ImageViewerActivity.EXTRA_IMAGES, ArrayList(uris.map { it.toString() }))
         putExtra(ImageViewerActivity.EXTRA_INITIAL_INDEX, startIndex)
+        if (directorySnapshot) putExtra(ImageViewerActivity.EXTRA_DIRECTORY_SNAPSHOT, true)
         title?.let { putExtra(ImageViewerActivity.EXTRA_TITLE, it) }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        contentResolver.clipForAll("images", uris)?.let { clipData = it }
+        // Both activities share the same package; an authorized directory snapshot
+        // does not need duplicate ClipData or new grants for each existing URI.
+        if (!directorySnapshot) contentResolver.clipForAll("images", uris)?.let { clipData = it }
         if (this@launchImageViewer !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     startActivity(intent)

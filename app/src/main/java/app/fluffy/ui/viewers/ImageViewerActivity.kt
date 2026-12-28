@@ -103,6 +103,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
         const val EXTRA_IMAGES = "images"
         const val EXTRA_INITIAL_INDEX = "initial"
         const val EXTRA_TITLE = "title"
+        const val EXTRA_DIRECTORY_SNAPSHOT = "directory_snapshot"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,6 +121,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
 
         val initialUris = (fromExtras + fromData + fromClip).distinct()
         val initialIndex = intent.getIntExtra(EXTRA_INITIAL_INDEX, 0)
+        val directorySnapshot = intent.getBooleanExtra(EXTRA_DIRECTORY_SNAPSHOT, false) && fromExtras.isNotEmpty()
 
         if (initialUris.isEmpty()) {
             finish()
@@ -128,7 +130,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
 
         runCatching {
             val flags = intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-            if (flags != 0) {
+            if (flags != 0 && !directorySnapshot) {
                 for (u in initialUris) runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
         }
@@ -138,7 +140,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
         setContent {
             val s = settings.settingsFlow.collectAsState(initial = AppSettings()).value
             AppTheme(settings = s) {
-                var images by remember { mutableStateOf<List<Uri>?>(if (initialUris.size == 1) null else initialUris) }
+                var images by remember { mutableStateOf<List<Uri>?>(if (initialUris.size == 1 && !directorySnapshot) null else initialUris) }
                 var startIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (images?.size ?: 1) - 1)) }
                 LaunchedEffect(initialUris) {
                     if (images == null) {
@@ -284,7 +286,7 @@ fun FullscreenImageViewer(
     BackHandler(enabled = editingPageNumber) { editingPageNumber = false; keyboard?.hide() }
 
     fun stepPage(delta: Int) {
-        val page = (pagerState.currentPage + delta).coerceIn(0, pages.lastIndex)
+        val page = DirectoryImageSelection.adjacent(pagerState.currentPage, pages.size, delta)
         if (!isNavigating && page != pagerState.currentPage) {
             isNavigating = true
             viewerScope.launch {
