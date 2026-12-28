@@ -22,6 +22,10 @@ import app.fluffy.shell.ShizukuAccess
 import app.fluffy.util.FileSort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -109,6 +113,83 @@ class FileBrowserViewModel(
             }
         }
         initializeFileAccess()
+    }
+
+    private var persistentPanel: String? = null
+
+    /** Store only locations, never selection, credentials, thumbnails or a running task. */
+    fun rememberPanelLocation(panel: String, restore: Boolean = true) {
+        if (persistentPanel != null || panel !in setOf("left", "right")) return
+        persistentPanel = panel
+        val prefs = appContext.getSharedPreferences("panel_locations", Context.MODE_PRIVATE)
+        val savedLocation = prefs.getString(panel, null)
+        viewModelScope.launch {
+            state.first { it.currentLocation != null }
+            // Do not override an explicit incoming file/folder or the user's navigation.
+            if (restore && savedLocation != null && _state.value.currentLocation is BrowseLocation.QuickAccess) {
+                restoreLocation(savedLocation)
+            }
+            // A temporary missing USB volume or permission must not erase a stored path
+            // before the user actively navigates somewhere else.
+            var last = encodeLocation(_state.value.currentLocation)
+            state.map { encodeLocation(it.currentLocation) }.distinctUntilChanged().collect { location ->
+                if (location != null && location != last) {
+                    prefs.edit().putString(panel, location).apply()
+                    last = location
+                }
+            }
+        }
+    }
+
+    private fun encodeLocation(location: BrowseLocation?): String? = when (location) {
+        is BrowseLocation.FileSystem -> Uri.fromFile(location.file).toString()
+        is BrowseLocation.SAF -> location.uri.takeIf { it.userInfo == null }?.toString()
+        BrowseLocation.QuickAccess -> "fluffy-quick://local"
+        null -> null
+    }
+
+    private suspend fun restoreLocation(encoded: String) {
+        val uri = Uri.parse(encoded)
+        if (uri.userInfo != null || uri.scheme == "fluffy-quick") return
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File) ?: return
+            val items = withContext(Dispatchers.IO) {
+                if (!fileSystemAccess.hasFullFileSystemAccess() || !file.isDirectory || !file.canRead()) null
+                else loadFileSystemItems(file)
+            } ?: return
+            if (_state.value.currentLocation !is BrowseLocation.QuickAccess) return
+            val loc = BrowseLocation.FileSystem(file)
+            _state.value.selectedItems.clear()
+            _state.value = _state.value.copy(
+                currentLocation = loc, currentFile = file, currentDir = null,
+                stack = listOf(BrowseLocation.QuickAccess, loc),
+                fileItems = items, items = emptyList(), shellItems = emptyList(),
+                quickAccessItems = emptyList(), error = null, isLoading = false
+            )
+        } else if (uri.scheme == "content") {
+            // SAF permissions may disappear after an uninstall or revoked storage grant.
+            val readable = appContext.contentResolver.persistedUriPermissions.any {
+                it.isReadPermission && it.uri.authority == uri.authority &&
+                    (it.uri == uri || runCatching {
+                        android.provider.DocumentsContract.getTreeDocumentId(it.uri) ==
+                            android.provider.DocumentsContract.getTreeDocumentId(uri)
+                    }.getOrDefault(false))
+            }
+            if (!readable) return
+            val items = withContext(Dispatchers.IO) {
+                runCatching { io.listChildren(uri) }.getOrNull()
+            } ?: return
+            if (_state.value.currentLocation !is BrowseLocation.QuickAccess) return
+            val loc = BrowseLocation.SAF(uri)
+            _state.value.selectedItems.clear()
+            _state.value = _state.value.copy(
+                currentLocation = loc, currentDir = uri, currentFile = null,
+                stack = listOf(BrowseLocation.QuickAccess, loc),
+                items = filtered(items), shellItems = emptyList(), fileItems = emptyList(),
+                quickAccessItems = emptyList(), error = null, isLoading = false
+            )
+        }
+        // Root/Shizuku and remote paths never auto-start elevated or network services.
     }
 
     private fun getString(id: Int, vararg args: Any): String = appContext.getString(id, *args)
@@ -460,6 +541,7 @@ class FileBrowserViewModel(
 
     fun showQuickAccess() {
         updatePermissionFlag()
+        _state.value.selectedItems.clear()
         _state.value = _state.value.copy(
             createdItemKey = null,
             currentLocation = BrowseLocation.QuickAccess,

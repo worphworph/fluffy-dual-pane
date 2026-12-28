@@ -4,6 +4,7 @@ package app.fluffy.ui.components
 
 import android.content.Context
 import android.net.Uri
+import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -278,6 +279,7 @@ fun FileListRow(
     onExtractHere: (() -> Unit)? = null,
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
+    onContextMenu: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val generation by DirectoryCounter.generation.collectAsState()
@@ -289,6 +291,15 @@ fun FileListRow(
     val mainFR = remember { FocusRequester() }
     val rightFR = remember { FocusRequester() }
     val cbFR = remember { FocusRequester() }
+    fun openItem() {
+        if (onClick != null) onClick() else when {
+            model.isDir -> onOpenDir(model.uri)
+            hasSelection -> onToggleSelect(!selected)
+            model.isApk -> ctx.openApkInstaller(model.uri)
+            model.isArchive -> onOpenArchive(model.uri)
+            else -> onOpenContent(model.uri, model.name)
+        }
+    }
 
     AnimatedListCard {
         Row(
@@ -297,7 +308,15 @@ fun FileListRow(
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
+                    val key = event.nativeKeyEvent
+                    val center = key.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
                     when {
+                        onContextMenu != null && center -> {
+                            if (event.type == KeyEventType.KeyUp && !key.isCanceled) {
+                                if (key.eventTime - key.downTime >= 450L) onContextMenu() else openItem()
+                            }
+                            true
+                        }
                         paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft -> {
                             if (event.type == KeyEventType.KeyUp) onToggleSelect(!selected)
                             true
@@ -320,19 +339,7 @@ fun FileListRow(
                     .focusRequester(mainFR)
                     .focusable()
                     .semantics { role = Role.Button }
-                    .clickable {
-                        if (onClick != null) {
-                            onClick()
-                        } else {
-                            when {
-                                model.isDir -> onOpenDir(model.uri)
-                                hasSelection -> onToggleSelect(!selected)
-                                model.isApk -> ctx.openApkInstaller(model.uri)
-                                model.isArchive -> onOpenArchive(model.uri)
-                                else -> onOpenContent(model.uri, model.name)
-                            }
-                        }
-                    }
+.clickable { openItem() }
                     .focusProperties {
                         if (paneRole == PaneRole.SINGLE) {
                             right = if (model.isArchive && onExtractHere != null) rightFR else cbFR

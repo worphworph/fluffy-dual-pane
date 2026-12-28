@@ -392,6 +392,7 @@ private fun FullscreenPdfViewer(
     var panDown: (() -> Unit)? by remember { mutableStateOf(null) }
 
     val contentFocus = remember { FocusRequester() }
+    val toolbarFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { contentFocus.requestFocus() }
 
     val initialDarkMode = appIsDarkTheme(appSettings)
@@ -401,7 +402,12 @@ private fun FullscreenPdfViewer(
     AppTheme(settings = appSettings, darkTheme = pdfDarkMode) {
     Scaffold(
         topBar = {
-            Box(modifier = Modifier.focusable(false)) {
+            Box(modifier = Modifier.onPreviewKeyEvent { event ->
+                if (event.key == Key.DirectionDown) {
+                    if (event.type == KeyEventType.KeyUp) contentFocus.requestFocus()
+                    true
+                } else false
+            }) {
                 TopAppBar(
                     title = {
                         EditablePageIndicator(
@@ -417,7 +423,7 @@ private fun FullscreenPdfViewer(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { pdfDarkMode = !pdfDarkMode }) {
+                        IconButton(onClick = { pdfDarkMode = !pdfDarkMode }, modifier = Modifier.focusRequester(toolbarFocus)) {
                             Icon(
                                 imageVector = if (pdfDarkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                                 contentDescription = if (pdfDarkMode) stringResource(R.string.switch_to_light) else stringResource(R.string.switch_to_dark)
@@ -503,7 +509,8 @@ private fun FullscreenPdfViewer(
                         }
 
                         Key.DirectionUp -> {
-                            if (currentPageScale > 1.01f) panUp?.invoke(); true
+                            if (currentPageScale > 1.01f) panUp?.invoke() else toolbarFocus.requestFocus()
+                            true
                         }
 
                         Key.DirectionDown -> {

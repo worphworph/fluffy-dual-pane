@@ -272,6 +272,18 @@ fun FileBrowserScreen(
     LaunchedEffect(currentDirKey) {
         selectedFiles.clear()
     }
+    var contextTargets by remember(currentDirKey) { mutableStateOf<List<Uri>>(emptyList()) }
+    var contextName by remember(currentDirKey) { mutableStateOf("") }
+    var showFileContext by remember(currentDirKey) { mutableStateOf(false) }
+    var contextDeleteTargets by remember(currentDirKey) { mutableStateOf<List<Uri>>(emptyList()) }
+    var requestTopBar by remember { mutableStateOf(false) }
+    val overflowFocus = remember { FocusRequester() }
+    LaunchedEffect(requestTopBar) {
+        if (requestTopBar) {
+            runCatching { overflowFocus.requestFocus() }
+            requestTopBar = false
+        }
+    }
     var showZipNameDialog by remember { mutableStateOf(false) }
     var show7zDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Uri?>(null) }
@@ -392,7 +404,7 @@ fun FileBrowserScreen(
         splitBytes: Long? = null
     ) {
         val dir = currentDirUri ?: return
-        val sources = selected + selectedFiles.map { Uri.fromFile(it) }
+        val sources = contextTargets.ifEmpty { selected + selectedFiles.map { Uri.fromFile(it) } }
         val fixedName = if (splitBytes != null && !name.endsWith(".zip", ignoreCase = true)) {
             "$name.zip"
         } else {
@@ -414,13 +426,13 @@ fun FileBrowserScreen(
             showOverwriteConfirm = true
         } else {
             onCreateZip(request)
-            selected.clear(); selectedFiles.clear()
+            selected.clear(); selectedFiles.clear(); contextTargets = emptyList()
         }
     }
 
     fun confirmOrCreate7z(name: String, pwd: String?) {
         val dir = currentDirUri ?: return
-        val sources = selected + selectedFiles.map { Uri.fromFile(it) }
+        val sources = contextTargets.ifEmpty { selected + selectedFiles.map { Uri.fromFile(it) } }
         if (!taskMode && uriChildExists(dir, name)) {
             pending7zName = name
             pending7zPwd = pwd
@@ -428,7 +440,7 @@ fun FileBrowserScreen(
             showOverwriteConfirm = true
         } else {
             onCreate7z(sources, name, pwd?.ifBlank { null }, dir, false)
-            selected.clear(); selectedFiles.clear()
+            selected.clear(); selectedFiles.clear(); contextTargets = emptyList()
         }
     }
 
@@ -531,7 +543,7 @@ fun FileBrowserScreen(
                                 Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings))
                         }
                         Box {
-                            IconButton(onClick = { overflowMenuExpanded = true }) {
+                            IconButton(onClick = { overflowMenuExpanded = true }, modifier = Modifier.focusRequester(overflowFocus)) {
                                 Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more))
                             }
                             DropdownMenu(
@@ -788,7 +800,7 @@ fun FileBrowserScreen(
                                     }
                                 }
 
-                                Row(
+                                if (paneRole == PaneRole.SINGLE) Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
@@ -975,12 +987,27 @@ fun FileBrowserScreen(
                     onExtractHere = if (paneRole == PaneRole.TARGET) null else onExtractHere,
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
+                    onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
+                        {
+                            contextTargets = if (paneRole == PaneRole.SOURCE && anySelected)
+                                selected.toList() + selectedFiles.map { Uri.fromFile(it) }
+                            else listOf(model.uri)
+                            contextName = model.name
+                            showFileContext = true
+                        }
+                    },
                 )
             }
         }
 
         val contentFocusModifier = if (paneContentFocus != null) {
             Modifier.focusRequester(paneContentFocus).focusRestorer().focusGroup()
+                .onPreviewKeyEvent { event ->
+                    val switch = (paneRole == PaneRole.SOURCE && event.key == Key.DirectionRight) ||
+                        (paneRole == PaneRole.TARGET && event.key == Key.DirectionLeft)
+                    if (switch && event.type == KeyEventType.KeyUp) onSwitchPane()
+                    switch
+                }
         } else Modifier
         when (currentLocation) {
             is BrowseLocation.QuickAccess -> {
@@ -1008,12 +1035,14 @@ fun FileBrowserScreen(
                         pv = it,
                         onBack = onBack,
                         canUp = canUp,
-                        onShowQuickAccess = onShowQuickAccess
+                        onShowQuickAccess = onShowQuickAccess,
+                        panelModifier = contentFocusModifier
                     )
                 } else if (visibleCount == 0) {
                     NoSearchResultsView(
                         pv = it,
-                        onClear = { searchQuery = "" }
+                        onClear = { searchQuery = "" },
+                        panelModifier = contentFocusModifier
                     )
                 } else {
                     val listMod = Modifier
@@ -1182,6 +1211,85 @@ fun FileBrowserScreen(
         }
     }
 
+    if (showFileContext && contextTargets.isNotEmpty()) {
+        val targets = contextTargets
+        val contextFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { contextFocus.requestFocus() } }
+        fun closeContext(clearTargets: Boolean = true) {
+            showFileContext = false
+            if (clearTargets) contextTargets = emptyList()
+        }
+        fun clearSelection() { selected.clear(); selectedFiles.clear() }
+        val actions = buildList<Pair<String, () -> Unit>> {
+            add(context.getString(R.string.go_to_top_bar) to {
+                closeContext(); requestTopBar = true
+            })
+            if (paneRole == PaneRole.SOURCE) {
+                add(context.getString(R.string.copy_to_other_pane) to { closeContext(); onCopySelected(targets) })
+                add(context.getString(R.string.move_to_other_pane) to { closeContext(); onMoveSelected(targets); clearSelection() })
+                add(context.getString(R.string.zip) to { closeContext(false); showZipNameDialog = true })
+                add("7z" to { closeContext(false); show7zDialog = true })
+                add(context.getString(R.string.share) to { closeContext(); onShareSelected(targets) })
+                if (trashEnabled) add(context.getString(R.string.move_to_trash) to { closeContext(); onTrashSelected(targets); clearSelection() })
+            }
+            add(context.getString(R.string.info) to { closeContext(); propertiesUris = targets; showPropertiesDialog = true })
+            if (targets.size == 1) {
+                if (paneRole == PaneRole.SOURCE) {
+                    add(context.getString(R.string.rename) to {
+                        val target = targets.single()
+                        val name = getNameForUri(target, currentLocation, state) ?: contextName
+                        val ext = name.substringAfterLast('.', "")
+                        val baseLen = if (ext.isNotEmpty()) name.length - ext.length - 1 else name.length
+                        closeContext()
+                        renameTarget = target
+                        renameOriginalName = name
+                        renameTextFieldValue = TextFieldValue(text = name, selection = TextRange(0, baseLen))
+                        showRenameDialog = true
+                    })
+                    if (FileSystemAccess.isArchiveFile(contextName) && currentDirUri != null) {
+                        add(context.getString(R.string.extract_here) to { closeContext(); onExtractArchive(targets.single(), currentDirUri) })
+                    }
+                }
+                add(context.getString(R.string.open_with) to { closeContext(); onOpenWith(targets.single(), "") })
+            }
+            if (paneRole == PaneRole.SOURCE) add(context.getString(R.string.delete) to {
+                closeContext()
+                contextDeleteTargets = targets
+            })
+        }
+        AlertDialog(
+            onDismissRequest = { closeContext() },
+            title = { Text(if (targets.size == 1) getNameForUri(targets.single(), currentLocation, state) ?: contextName
+                else pluralStringResource(R.plurals.selected_count, targets.size, targets.size)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    actions.forEachIndexed { index, (label, action) ->
+                        TextButton(
+                            onClick = action,
+                            modifier = Modifier.fillMaxWidth().then(if (index == 0) Modifier.focusRequester(contextFocus) else Modifier)
+                        ) { Text(label, modifier = Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { closeContext() }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
+    if (contextDeleteTargets.isNotEmpty()) {
+        val targets = contextDeleteTargets
+        ConfirmationDialog(
+            title = stringResource(R.string.delete),
+            message = stringResource(R.string.delete_entries_confirm, targets.size),
+            onConfirm = {
+                contextDeleteTargets = emptyList()
+                onDeleteSelected(targets)
+                selected.clear(); selectedFiles.clear()
+            },
+            onDismiss = { contextDeleteTargets = emptyList() }
+        )
+    }
+
     if (showZipNameDialog && currentDirUri != null) {
         var name by rememberSaveable { mutableStateOf("archive.zip") }
         var pwd by rememberSaveable { mutableStateOf("") }
@@ -1193,7 +1301,7 @@ fun FileBrowserScreen(
         val dlgScroll = rememberScrollState()
         val splitEnabled = zipSplitEnabled
         AlertDialog(
-            onDismissRequest = { showZipNameDialog = false },
+            onDismissRequest = { showZipNameDialog = false; contextTargets = emptyList() },
             title = { Text(stringResource(R.string.create_zip)) },
             text = {
                 Box(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
@@ -1317,7 +1425,7 @@ fun FileBrowserScreen(
                 }) { Text(stringResource(R.string.create)) }
             },
             dismissButton = {
-                TextButton(onClick = { showZipNameDialog = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { showZipNameDialog = false; contextTargets = emptyList() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -1326,7 +1434,7 @@ fun FileBrowserScreen(
         var name by rememberSaveable { mutableStateOf("archive.7z") }
         var pwd by rememberSaveable { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { show7zDialog = false },
+            onDismissRequest = { show7zDialog = false; contextTargets = emptyList() },
             title = { Text(stringResource(R.string.create_7z)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1352,7 +1460,7 @@ fun FileBrowserScreen(
                 }) { Text(stringResource(R.string.create)) }
             },
             dismissButton = {
-                TextButton(onClick = { show7zDialog = false }) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = { show7zDialog = false; contextTargets = emptyList() }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -1494,7 +1602,7 @@ fun FileBrowserScreen(
             onConfirm = {
                 showOverwriteConfirm = false
                 if (currentDirUri != null) {
-                    val sources = selected + selectedFiles.map { Uri.fromFile(it) }
+                    val sources = contextTargets.ifEmpty { selected + selectedFiles.map { Uri.fromFile(it) } }
                     pendingZipRequest?.let { req ->
                         onCreateZip(req.copy(overwrite = true))
                         pendingZipRequest = null
@@ -1504,7 +1612,7 @@ fun FileBrowserScreen(
                         pending7zName = null
                         pending7zPwd = null
                     }
-                    selected.clear(); selectedFiles.clear()
+                    selected.clear(); selectedFiles.clear(); contextTargets = emptyList()
                 }
             },
             onDismiss = {
@@ -1512,6 +1620,7 @@ fun FileBrowserScreen(
                 pendingZipRequest = null
                 pending7zName = null
                 pending7zPwd = null
+                contextTargets = emptyList()
             }
         )
     }
@@ -1946,11 +2055,13 @@ internal fun SearchFilterBar(
 private fun NoSearchResultsView(
     pv: PaddingValues,
     onClear: () -> Unit,
+    panelModifier: Modifier = Modifier,
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(pv),
+            .padding(pv)
+            .then(panelModifier),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -2090,9 +2201,10 @@ private fun EmptyFolderView(
     pv: PaddingValues,
     onBack: () -> Unit,
     canUp: Boolean,
-    onShowQuickAccess: () -> Unit
+    onShowQuickAccess: () -> Unit,
+    panelModifier: Modifier = Modifier
 ) {
-    Box(modifier = Modifier.fillMaxSize().padding(pv).padding(16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().padding(pv).padding(16.dp).then(panelModifier), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 stringResource(R.string.this_folder_is_empty_or_inaccessible),

@@ -186,7 +186,10 @@ class MainActivity : AppCompatActivity() {
     private var activeRight by mutableStateOf(false)
     private fun rightBrowser(): FileBrowserViewModel =
         rightFilesVM ?: ViewModelProvider(this, FileBrowserViewModelFactory)
-            .get("fluffy-right-pane", FileBrowserViewModel::class.java).also { rightFilesVM = it }
+            .get("fluffy-right-pane", FileBrowserViewModel::class.java).also {
+                rightFilesVM = it
+                it.rememberPanelLocation("right")
+            }
     private fun activeBrowser(): FileBrowserViewModel =
         if (activeRight) rightFilesVM ?: filesVM else filesVM
     private fun refreshBrowsers() {
@@ -355,6 +358,11 @@ class MainActivity : AppCompatActivity() {
                 )
 
                 val browserState by filesVM.state.collectAsState()
+                LaunchedEffect(Unit) {
+                    if (!isPickerMode && !isTreePickMode && !isCreateDocumentMode) {
+                        filesVM.rememberPanelLocation("left", restore = intent?.action == null || intent?.action == Intent.ACTION_MAIN)
+                    }
+                }
                 val config = LocalConfiguration.current
                 val panePrefs = remember { getSharedPreferences("dual_pane", Context.MODE_PRIVATE) }
                 val television = (config.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
@@ -818,10 +826,10 @@ class MainActivity : AppCompatActivity() {
                                         val leftContentFocus = remember { FocusRequester() }
                                         val rightContentFocus = remember { FocusRequester() }
                                         fun focusLeft() {
-                                            if (!runCatching { leftContentFocus.requestFocus() }.getOrDefault(false)) runCatching { leftFocus.requestFocus() }
+                                            runCatching { leftContentFocus.requestFocus() }
                                         }
                                         fun focusRight() {
-                                            if (!runCatching { rightContentFocus.requestFocus() }.getOrDefault(false)) runCatching { rightFocus.requestFocus() }
+                                            runCatching { rightContentFocus.requestFocus() }
                                         }
                                         Column(Modifier.fillMaxSize()) {
                                             Row(
@@ -836,18 +844,7 @@ class MainActivity : AppCompatActivity() {
                                                 }) {
                                                     Text(stringResource(if (dualMode) R.string.single_pane else R.string.dual_pane))
                                                 }
-                                                if (dualMode) {
-                                                    Row {
-                                                        TextButton(onClick = {
-                                                            activeRight = false
-                                                            focusLeft()
-                                                        }) { Text(stringResource(R.string.left_pane)) }
-                                                        TextButton(onClick = {
-                                                            activeRight = true
-                                                            focusRight()
-                                                        }) { Text(stringResource(R.string.right_pane)) }
-                                                    }
-                                                }
+
                                             }
                                             if (dualMode && otherVM != null && rightState != null) {
                                                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

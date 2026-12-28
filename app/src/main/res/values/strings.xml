@@ -436,4 +436,5 @@
     <string name="move_to_other_pane">Move to other pane</string>
     <string name="same_pane_destination">Open a different destination folder in the other pane.</string>
     <string name="choose_right_destination">Open the destination folder in the right pane.</string>
+    <string name="go_to_top_bar">Go to top bar</string>
 </resources>
