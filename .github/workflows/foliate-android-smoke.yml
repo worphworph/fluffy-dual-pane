@@ -57,9 +57,8 @@ jobs:
           # Official QEMU package requires PulseAudio client runtime even with -no-audio.
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libpulse0
-          QEMU="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
-          missing="$(ldd "$QEMU" | grep 'not found' || true)"
-          if [[ -n "$missing" ]]; then echo "$missing"; exit 1; fi
+          # QEMU's bundled libraries are resolved by the emulator launcher, not raw ldd.
+          ldconfig -p | grep 'libpulse.so.0'
           emulator -version
           emulator -accel-check
           echo no | avdmanager create avd --force --name foliate-neutral --package "$IMAGE"
