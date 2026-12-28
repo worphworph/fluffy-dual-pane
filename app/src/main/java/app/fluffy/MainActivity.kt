@@ -1,7 +1,5 @@
 package app.fluffy
 
-import app.fluffy.ui.components.ListFocusMotion
-import androidx.compose.runtime.rememberCoroutineScope
 import android.annotation.SuppressLint
 import android.content.ClipboardManager
 import android.content.Context
@@ -479,8 +477,6 @@ class MainActivity : AppCompatActivity() {
                             ),
                             entryProvider = entryProvider {
                                 entry<ScreenKey.Files> {
-                                    val motionScope = rememberCoroutineScope()
-                                    val listFocusMotion = remember(motionScope) { ListFocusMotion(motionScope) }
                                     var toolbarSessionOpen by remember { mutableStateOf(false) }
                                     val leftBarStart = remember { FocusRequester() }
                                     val leftBarEnd = remember { FocusRequester() }
@@ -495,7 +491,6 @@ class MainActivity : AppCompatActivity() {
                                         onSwitchPane = switchPane,
                                         paneContentFocus = contentFocus,
                                         onExitApp = if (!isPickerMode && !isTreePickMode && !isCreateDocumentMode) ({ finish() }) else null,
-                                        listFocusMotion = if (paneRole == PaneRole.SINGLE) null else listFocusMotion,
                                         toolbarSessionOpen = toolbarSessionOpen,
                                         onToolbarSessionChanged = { toolbarSessionOpen = it },
                                         toolbarFirstFocus = when (paneRole) { PaneRole.SOURCE -> leftBarStart; PaneRole.TARGET -> rightBarStart; else -> null },

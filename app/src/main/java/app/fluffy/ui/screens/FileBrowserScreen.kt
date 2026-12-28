@@ -1,7 +1,5 @@
 package app.fluffy.ui.screens
 
-import androidx.compose.animation.animateColorAsState
-import app.fluffy.ui.components.ListFocusMotion
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
@@ -264,7 +262,6 @@ fun FileBrowserScreen(
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     paneContentFocus: FocusRequester? = null,
-    listFocusMotion: ListFocusMotion? = null,
     toolbarSessionOpen: Boolean = false,
     onToolbarSessionChanged: (Boolean) -> Unit = {},
     toolbarFirstFocus: FocusRequester? = null,
@@ -1144,7 +1141,6 @@ fun FileBrowserScreen(
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
-                    listFocusMotion = listFocusMotion,
                     onRowFocused = { lastListFocus = entryFocus; if (toolbarSessionOpen) onToolbarSessionChanged(false) },
                     blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
                         isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
@@ -1218,6 +1214,8 @@ fun FileBrowserScreen(
                     items = state.quickAccessItems.filter { quickAccessKey(it) !in hiddenQuickKeys },
                     customBookmarks = customBookmarks,
                     pinnedBookmarks = customBookmarks.filter { quickBookmarkKey(it) in pinnedBookmarkKeys },
+                    paneRole = paneRole,
+                    onSwitchPane = onSwitchPane,
                     onItemClick = onQuickAccessClick,
                     onBookmarkClick = onBookmarkClick,
                     onRemoveBookmark = ::removeQuickBookmark,
@@ -1940,6 +1938,8 @@ private fun QuickAccessView(
     items: List<QuickAccessItem>,
     customBookmarks: List<Bookmark>,
     pinnedBookmarks: List<Bookmark> = emptyList(),
+    paneRole: PaneRole = PaneRole.SINGLE,
+    onSwitchPane: () -> Unit = {},
     onItemClick: (QuickAccessItem) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
     onRemoveBookmark: (Bookmark) -> Unit,
@@ -1975,7 +1975,25 @@ private fun QuickAccessView(
         val hasBookmarks = customBookmarks.isNotEmpty()
         val quickGridState = remember { LazyGridState() }
         fun topTileModifier(key: Any): Modifier = Modifier.onPreviewKeyEvent { event ->
-            event.key == Key.DirectionUp && quickGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.row == 0
+            val layout = quickGridState.layoutInfo
+            val tiles = layout.visibleItemsInfo
+            val item = tiles.firstOrNull { it.key == key }
+            if (item == null) false else when (event.key) {
+                Key.DirectionUp -> item.row == 0
+                Key.DirectionDown -> tiles.maxOfOrNull { it.index } == layout.totalItemsCount - 1 &&
+                    tiles.none { it.row > item.row }
+                Key.DirectionLeft -> {
+                    val hasLeft = tiles.any { it.row == item.row && it.column < item.column }
+                    if (!hasLeft && paneRole == PaneRole.TARGET && event.type == KeyEventType.KeyUp) onSwitchPane()
+                    !hasLeft
+                }
+                Key.DirectionRight -> {
+                    val hasRight = tiles.any { it.row == item.row && it.column > item.column }
+                    if (!hasRight && paneRole == PaneRole.SOURCE && event.type == KeyEventType.KeyUp) onSwitchPane()
+                    !hasRight
+                }
+                else -> false
+            }
         }
 
         LazyVerticalGrid(
@@ -2540,10 +2558,7 @@ fun AnimatedListCard(
 private fun Modifier.dualIconFocus(enabled: Boolean): Modifier {
     var focused by remember { mutableStateOf(false) }
     if (!enabled) return this
-    val fill by animateColorAsState(
-        targetValue = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f) else Color.Transparent,
-        animationSpec = tween(125), label = "toolbar-focus"
-    )
+    val fill = if (focused) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f) else Color.Transparent
     return this.onFocusChanged { focused = it.isFocused }
         .background(
             color = fill,
