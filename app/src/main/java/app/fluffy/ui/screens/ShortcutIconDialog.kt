@@ -1,6 +1,8 @@
 package app.fluffy.ui.screens
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
@@ -12,6 +14,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
@@ -22,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
@@ -40,6 +46,9 @@ import kotlinx.coroutines.launch
 /** Pure navigation logic: no wrap into an unintended row or out of the dialog. */
 internal enum class ShortcutDirection { LEFT, RIGHT, UP, DOWN }
 internal object ShortcutGridNavigation {
+    fun reachesTopColor(index: Int, count: Int, columns: Int, direction: ShortcutDirection): Boolean =
+        direction == ShortcutDirection.RIGHT && index in 0 until count && columns > 0 && target(index,count,columns,direction) == null
+
     fun target(index: Int, count: Int, columns: Int, direction: ShortcutDirection): Int? {
         if(index !in 0 until count || columns <= 0) return null
         val column=index%columns
@@ -73,7 +82,8 @@ internal fun ShortcutIconDialog(
     val polish=pickerPolish()
     val catalog=ShortcutIconCatalog.groups
     var category by remember { mutableStateOf(ShortcutIconCatalog.ALL) }
-    var query by remember { mutableStateOf("") }
+    val searchState = rememberTextFieldState()
+    val query = searchState.text.toString().take(100)
     var draftColor by remember(selectedColorId) { mutableStateOf(ShortcutIconColorIds.normalize(selectedColorId)) }
     var recentCustom by remember { mutableStateOf(false) }
     var colorPicker by remember { mutableStateOf(false) }
@@ -89,6 +99,7 @@ internal fun ShortcutIconDialog(
     val keyboard=LocalSoftwareKeyboardController.current
     var task by remember { mutableStateOf<Job?>(null) }
     var initialized by remember { mutableStateOf(false) }
+    var lastGridIndex by remember { mutableIntStateOf(0) }
     val scheme=MaterialTheme.colorScheme
     val chosenTint=shortcutIconTint(draftColor,scheme)
 
@@ -120,11 +131,12 @@ internal fun ShortcutIconDialog(
                 initialized=true
                 if(filtered.isNotEmpty()) {
                     val initial=selectedIconIndex()
+                    lastGridIndex=initial
                     gridState.scrollToItem(initial-initial%columns)
                     withFrameNanos { }
                     runCatching { requesters[initial].requestFocus() }
                 }
-            } else if(filtered.isNotEmpty()) gridState.scrollToItem(0)
+            } else if(filtered.isNotEmpty()) { lastGridIndex=0; gridState.scrollToItem(0) }
         }
         Surface(
             modifier=Modifier.widthIn(max=650.dp).fillMaxWidth(0.94f),
@@ -134,17 +146,42 @@ internal fun ShortcutIconDialog(
             tonalElevation=AlertDialogDefaults.TonalElevation
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceBetween, verticalAlignment=Alignment.CenterVertically) {
-                    Text(stringResource(R.string.quick_change_icon), style=MaterialTheme.typography.titleMedium,
-                        color=AlertDialogDefaults.titleContentColor)
+                Text(stringResource(R.string.quick_change_icon), style=MaterialTheme.typography.titleMedium,
+                    color=AlertDialogDefaults.titleContentColor)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        state=searchState, lineLimits=TextFieldLineLimits.SingleLine,
+                        leadingIcon={ Icon(Icons.Default.Search,null) },
+                        label={ Text(if(polish)"Szukaj ikony (np. EPUB, dysk, Drive)" else "Search icons (e.g. EPUB, disk, Drive)") },
+                        keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search, showKeyboardOnFocus=false),
+                        onKeyboardAction={ keyboard?.hide(); focusGrid(0) },
+                        modifier=Modifier.weight(1f).focusRequester(searchRequester)
+                            .onPreviewKeyEvent { event ->
+                                when(event.key) {
+                                    Key.DirectionCenter -> { if(event.type==KeyEventType.KeyDown)keyboard?.show(); true }
+                                    Key.DirectionUp -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); runCatching { colorRequester.requestFocus() } }; true }
+                                    Key.DirectionRight -> {
+                                        if(searchState.selection.end==searchState.text.length) {
+                                            if(event.type==KeyEventType.KeyDown) { keyboard?.hide();runCatching{colorRequester.requestFocus()} }
+                                            true
+                                        } else false
+                                    }
+                                    Key.DirectionDown -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); focusCategory(selectedCategoryIndex()) }; true }
+                                    else -> false
+                                }
+                            }
+                    )
                     var colorFocused by remember { mutableStateOf(false) }
                     Card(onClick={ keyboard?.hide(); colorPicker=true },
                         modifier=Modifier.focusRequester(colorRequester).onFocusChanged { colorFocused=it.isFocused }
                             .onPreviewKeyEvent { event ->
-                                if(event.key==Key.DirectionDown) {
-                                    if(event.type==KeyEventType.KeyDown) runCatching { searchRequester.requestFocus() }
-                                    true
-                                } else false
+                                when(event.key) {
+                                    Key.DirectionLeft -> { if(event.type==KeyEventType.KeyDown)runCatching{searchRequester.requestFocus()};true }
+                                    Key.DirectionDown -> { if(event.type==KeyEventType.KeyDown) {
+                                        if(filtered.isEmpty())focusCategory(selectedCategoryIndex()) else focusGrid(lastGridIndex.coerceIn(filtered.indices))
+                                    };true }
+                                    else -> false
+                                }
                             },
                         colors=CardDefaults.cardColors(containerColor=if(colorFocused) scheme.primaryContainer else scheme.surfaceContainerHighest)) {
                         Row(Modifier.padding(horizontal=10.dp,vertical=6.dp), verticalAlignment=Alignment.CenterVertically,
@@ -155,21 +192,6 @@ internal fun ShortcutIconDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value=query, onValueChange={ query=it.take(100) }, singleLine=true,
-                    leadingIcon={ Icon(Icons.Default.Search,null) },
-                    label={ Text(if(polish)"Szukaj ikony (np. EPUB, dysk, Drive)" else "Search icons (e.g. EPUB, disk, Drive)") },
-                    keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-                    keyboardActions=KeyboardActions(onSearch={ keyboard?.hide(); focusGrid(0) }),
-                    modifier=Modifier.fillMaxWidth().focusRequester(searchRequester)
-                        .onPreviewKeyEvent { event ->
-                            when(event.key) {
-                                Key.DirectionUp -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); runCatching { colorRequester.requestFocus() } }; true }
-                                Key.DirectionDown -> { if(event.type==KeyEventType.KeyDown) { keyboard?.hide(); focusCategory(selectedCategoryIndex()) }; true }
-                                else -> false
-                            }
-                        }
-                )
                 LazyRow(state=categoryState,horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.fillMaxWidth()) {
                     rowItemsIndexed(catalog,key={_,item->item.id}) { index, group ->
                         var focused by remember { mutableStateOf(false) }
@@ -180,7 +202,7 @@ internal fun ShortcutIconDialog(
                                     if(event.type==KeyEventType.KeyDown) when(dir) {
                                         ShortcutDirection.LEFT -> focusCategory(index-1)
                                         ShortcutDirection.RIGHT -> focusCategory(index+1)
-                                        ShortcutDirection.UP -> runCatching { searchRequester.requestFocus() }
+                                        ShortcutDirection.UP -> runCatching { colorRequester.requestFocus() }
                                         ShortcutDirection.DOWN -> focusGrid(0)
                                     }
                                     true
@@ -209,13 +231,14 @@ internal fun ShortcutIconDialog(
                         val legacyLabel=entry.legacyLabel
                         val label=if(legacyLabel!=null)stringResource(legacyLabel) else entry.display(polish)
                         Card(onClick={ keyboard?.hide(); onSelect(entry.id,draftColor,recentCustom) },
-                            modifier=Modifier.height(70.dp).focusRequester(requesters[index]).onFocusChanged { focused=it.isFocused }
+                            modifier=Modifier.height(70.dp).focusRequester(requesters[index]).onFocusChanged { focused=it.isFocused; if(focused)lastGridIndex=index }
                                 .onPreviewKeyEvent { event ->
                                     val dir=direction(event.key) ?: return@onPreviewKeyEvent false
                                     if(event.type==KeyEventType.KeyDown) {
                                         val next=ShortcutGridNavigation.target(index,filtered.size,columns,dir)
                                         if(next!=null)focusGrid(next)
                                         else if(dir==ShortcutDirection.UP)focusCategory(selectedCategoryIndex())
+                                        else if(ShortcutGridNavigation.reachesTopColor(index,filtered.size,columns,dir)) runCatching { colorRequester.requestFocus() }
                                     }
                                     true
                                 },
@@ -323,10 +346,11 @@ private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, on
     val tint=shortcutIconTint(parsed ?: lastValid,scheme)
     val bg=scheme.surfaceContainerHighest
     val contrast=(maxOf(tint.luminance(),bg.luminance())+.05f)/(minOf(tint.luminance(),bg.luminance())+.05f)
+    val hueFocus=remember{FocusRequester()}
     val channelFocus=remember{List(3){FocusRequester()}}
     val hexFocus=remember{FocusRequester()}
     val applyFocus=remember{FocusRequester()}
-    LaunchedEffect(Unit){withFrameNanos{};runCatching{channelFocus.first().requestFocus()}}
+    LaunchedEffect(Unit){withFrameNanos{};runCatching{hueFocus.requestFocus()}}
     fun adjust(index:Int,delta:Int){
         val next=rgb.toMutableList();next[index]=(next[index]+delta).coerceIn(0,255)
         val v=ShortcutIconColorIds.hex(next[0],next[1],next[2]);hex=v;lastValid=v
@@ -337,7 +361,36 @@ private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, on
             Surface(color=bg,shape=RoundedCornerShape(8.dp)){Box(Modifier.size(64.dp),contentAlignment=Alignment.Center){Icon(shortcutIconVector(iconId),null,tint=tint,modifier=Modifier.size(36.dp))}}
             Column{Text(parsed ?: lastValid);Text(if(contrast<3f) {if(polish)"Niski kontrast na tle kafelka" else "Low contrast on tile background"} else {if(polish)"Podgląd koloru" else "Color preview"},style=MaterialTheme.typography.labelSmall)}
         }
-        Text(if(polish)"Strzałki lewo/prawo zmieniają składową. Przytrzymaj, aby przyspieszyć." else "Left/right adjusts each channel. Hold to accelerate.",style=MaterialTheme.typography.labelSmall)
+        Text(if(polish)"Strzałki lewo/prawo zmieniają barwę lub składową. Przytrzymaj, aby przyspieszyć." else "Left/right adjusts hue or a channel. Hold to accelerate.",style=MaterialTheme.typography.labelSmall)
+        val hue=ShortcutIconColorIds.hsv(parsed ?: lastValid).hue
+        var hueFocused by remember { mutableStateOf(false) }
+        Surface(color=if(hueFocused)scheme.primaryContainer else scheme.surfaceContainerHighest,shape=RoundedCornerShape(8.dp),
+            modifier=Modifier.fillMaxWidth().focusRequester(hueFocus).onFocusChanged { hueFocused=it.isFocused }
+                .onPreviewKeyEvent { event ->
+                    val dir=direction(event.key) ?: return@onPreviewKeyEvent false
+                    if(event.type==KeyEventType.KeyDown)when(dir){
+                        ShortcutDirection.LEFT,ShortcutDirection.RIGHT -> {
+                            val step=if(event.nativeKeyEvent.repeatCount>5)30f else 12f
+                            val v=ShortcutIconColorIds.withHue(parsed ?: lastValid,hue+if(dir==ShortcutDirection.RIGHT)step else -step)
+                            hex=v;lastValid=v
+                        }
+                        ShortcutDirection.DOWN -> runCatching { channelFocus[0].requestFocus() }
+                        ShortcutDirection.UP -> Unit
+                    }
+                    true
+                }.focusable()){
+            Column(Modifier.padding(horizontal=10.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    Text(if(polish)"Barwa" else "Hue");Text("${hue.toInt()}°",style=MaterialTheme.typography.labelMedium)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp).background(
+                    Brush.horizontalGradient(listOf(Color.Red,Color.Yellow,Color.Green,Color.Cyan,Color.Blue,Color.Magenta,Color.Red)),
+                    RoundedCornerShape(4.dp))){
+                    Box(Modifier.offset(x=(maxWidth-6.dp)*(hue/360f)).width(6.dp).fillMaxHeight()
+                        .background(Color.White,RoundedCornerShape(2.dp)).border(1.dp,Color.Black,RoundedCornerShape(2.dp)))
+                }
+            }
+        }
         val labels=if(polish)listOf("Czerwony","Zielony","Niebieski") else listOf("Red","Green","Blue")
         labels.forEachIndexed{index,label->
             var focused by remember{mutableStateOf(false)}
@@ -348,7 +401,7 @@ private fun ShortcutCustomColorEditor(iconId:String, selectedColorId:String?, on
                         if(event.type==KeyEventType.KeyDown)when(dir){
                             ShortcutDirection.LEFT -> adjust(index,if(event.nativeKeyEvent.repeatCount>7)-8 else -1)
                             ShortcutDirection.RIGHT -> adjust(index,if(event.nativeKeyEvent.repeatCount>7)8 else 1)
-                            ShortcutDirection.UP -> if(index>0)runCatching{channelFocus[index-1].requestFocus()} else Unit
+                            ShortcutDirection.UP -> if(index>0)runCatching{channelFocus[index-1].requestFocus()} else runCatching{hueFocus.requestFocus()}
                             ShortcutDirection.DOWN -> if(index<2)runCatching{channelFocus[index+1].requestFocus()} else runCatching{hexFocus.requestFocus()}
                         }
                         true

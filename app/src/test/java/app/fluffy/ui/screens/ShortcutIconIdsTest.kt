@@ -58,4 +58,24 @@ class ShortcutIconIdsTest {
         assertEquals(palette.size,palette.map{it.id}.distinct().size)
         assertTrue(palette.any {it.id=="#123456" && it.recent})
     }
+
+    @Test fun rightEdgeRoutesDirectlyToTopColorWithoutSearch() {
+        assertTrue(ShortcutGridNavigation.reachesTopColor(5,135,6,ShortcutDirection.RIGHT))
+        assertTrue(ShortcutGridNavigation.reachesTopColor(41,135,6,ShortcutDirection.RIGHT))
+        assertTrue(ShortcutGridNavigation.reachesTopColor(134,135,6,ShortcutDirection.RIGHT))
+        assertEquals(false,ShortcutGridNavigation.reachesTopColor(4,135,6,ShortcutDirection.RIGHT))
+        assertEquals(false,ShortcutGridNavigation.reachesTopColor(5,135,6,ShortcutDirection.DOWN))
+    }
+    @Test fun hueChangesQuicklyAndRetainsSaturationAndBrightness() {
+        assertEquals("#00FF00",ShortcutIconColorIds.withHue("#FF0000",120f))
+        assertEquals("#0000FF",ShortcutIconColorIds.withHue("#FF0000",240f))
+        assertEquals("#FF0000",ShortcutIconColorIds.withHue("#FF0000",360f))
+        val original=ShortcutIconColorIds.hsv("#804040")
+        val adjusted=ShortcutIconColorIds.hsv(ShortcutIconColorIds.withHue("#804040",220f))
+        assertEquals(original.saturation,adjusted.saturation,0.01f)
+        assertEquals(original.value,adjusted.value,0.01f)
+        val fromGray=ShortcutIconColorIds.hsv(ShortcutIconColorIds.withHue("#808080",180f))
+        assertTrue(fromGray.saturation>0.7f)
+        assertTrue(fromGray.value>0.45f)
+    }
 }

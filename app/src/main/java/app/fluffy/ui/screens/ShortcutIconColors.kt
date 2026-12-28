@@ -23,6 +23,34 @@ internal object ShortcutIconColorIds {
     }
     fun hex(r: Int, g: Int, b: Int): String =
         String.format(Locale.ROOT,"#%02X%02X%02X",r.coerceIn(0,255),g.coerceIn(0,255),b.coerceIn(0,255))
+    data class Hsv(val hue: Float, val saturation: Float, val value: Float)
+    fun hsv(value: String?): Hsv {
+        val (r,g,b)=(rgb(value) ?: listOf(0,0,0)).map { it/255f }
+        val max=maxOf(r,g,b); val min=minOf(r,g,b); val delta=max-min
+        val raw=when {
+            delta==0f -> 0f
+            max==r -> 60f*((g-b)/delta%6f)
+            max==g -> 60f*((b-r)/delta+2f)
+            else -> 60f*((r-g)/delta+4f)
+        }
+        return Hsv((raw+360f)%360f,if(max==0f)0f else delta/max,max)
+    }
+    /** Explicit hue movement preserves chromatic saturation/value. Gray/black becomes visibly colored. */
+    fun withHue(value: String?, hue: Float): String {
+        val old=hsv(value)
+        val h=((hue%360f)+360f)%360f
+        val s=if(old.saturation<0.005f)0.8f else old.saturation
+        val v=if(old.saturation<0.005f && old.value<0.15f)0.8f else old.value
+        val chroma=v*s
+        val x=chroma*(1f-kotlin.math.abs((h/60f)%2f-1f))
+        val m=v-chroma
+        val (r,g,b)=when(h.toInt()/60){
+            0->Triple(chroma,x,0f);1->Triple(x,chroma,0f);2->Triple(0f,chroma,x)
+            3->Triple(0f,x,chroma);4->Triple(x,0f,chroma);else->Triple(chroma,0f,x)
+        }
+        fun channel(n:Float)=kotlin.math.round((n+m)*255f).toInt().coerceIn(0,255)
+        return hex(channel(r),channel(g),channel(b))
+    }
 }
 
 internal const val SHORTCUT_ICON_COLORS_PREF = "shortcut_icon_colors_v1"
