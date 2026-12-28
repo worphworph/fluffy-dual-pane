@@ -17,6 +17,8 @@ import java.io.File
 import java.io.FileNotFoundException
 
 class PrivateDriveDocumentsProvider : DocumentsProvider() {
+    // Bounded metadata cache: populates on directory listing, avoids per-row HTTP requests.
+    private val metadata = android.util.LruCache<String, PrivateDrive.Item>(512)
     private val rootsProjection=arrayOf(Root.COLUMN_ROOT_ID,Root.COLUMN_DOCUMENT_ID,Root.COLUMN_TITLE,Root.COLUMN_SUMMARY,Root.COLUMN_FLAGS,Root.COLUMN_ICON,Root.COLUMN_MIME_TYPES)
     private val docProjection=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_FLAGS)
     private val uploadHandler by lazy { Handler(HandlerThread("fluffy-drive-upload").apply { start() }.looper) }
@@ -45,12 +47,15 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
     }
     override fun queryDocument(documentId:String,projection:Array<out String>?):Cursor {
         val c=MatrixCursor(projection?:docProjection)
-        include(c,PrivateDrive.details(ctx(),documentId),documentId)
+        if (!PrivateDrive.connected(ctx())) throw FileNotFoundException("Google Drive disconnected")
+        val item = if (documentId == "root") PrivateDrive.Item("root", "Google Drive", PrivateDrive.FOLDER, null, null, emptyList())
+            else metadata.get(documentId) ?: PrivateDrive.details(ctx(), documentId).also { metadata.put(documentId, it) }
+        include(c,item,documentId)
         return c
     }
     override fun queryChildDocuments(parentDocumentId:String,projection:Array<out String>?,sortOrder:String?):Cursor{
         val c=MatrixCursor(projection?:docProjection)
-        PrivateDrive.children(ctx(),parentDocumentId).forEach{include(c,it)}
+        PrivateDrive.children(ctx(),parentDocumentId).forEach{metadata.put(it.id,it);include(c,it)}
         return c
     }
     override fun isChildDocument(parentDocumentId:String,documentId:String):Boolean{
@@ -79,7 +84,7 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
             if(!write)return ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY,Handler(Looper.getMainLooper())){temp.delete()}
             return ParcelFileDescriptor.open(temp,ParcelFileDescriptor.parseMode(mode),uploadHandler){ error ->
                 if(error!=null){temp.delete()} else {
-                    try{PrivateDrive.uploadExisting(ctx(),documentId,temp);temp.delete();PrivateDrive.notifyRoots(ctx())}
+                    try{PrivateDrive.uploadExisting(ctx(),documentId,temp);metadata.remove(documentId);temp.delete();PrivateDrive.notifyRoots(ctx())}
                     catch(_:Exception){Handler(Looper.getMainLooper()).post{
                         android.widget.Toast.makeText(ctx(),"Google Drive: nie udało się przesłać pliku",android.widget.Toast.LENGTH_LONG).show()
                     }}
@@ -94,17 +99,20 @@ class PrivateDriveDocumentsProvider : DocumentsProvider() {
     override fun renameDocument(documentId:String,displayName:String):String{
         require(documentId!="root" && displayName.isNotBlank())
         PrivateDrive.rename(ctx(),documentId,displayName)
+        metadata.remove(documentId)
         return documentId
     }
     override fun deleteDocument(documentId:String){
         require(documentId!="root")
         PrivateDrive.trash(ctx(),documentId)
+        metadata.remove(documentId)
     }
     override fun moveDocument(sourceDocumentId:String,sourceParentDocumentId:String,targetParentDocumentId:String):String{
         require(sourceDocumentId!="root")
         val from=if(sourceParentDocumentId=="root")PrivateDrive.details(ctx(),"root").id else sourceParentDocumentId
         val to=if(targetParentDocumentId=="root")PrivateDrive.details(ctx(),"root").id else targetParentDocumentId
         PrivateDrive.move(ctx(),sourceDocumentId,from,to)
+        metadata.remove(sourceDocumentId)
         return sourceDocumentId
     }
 }

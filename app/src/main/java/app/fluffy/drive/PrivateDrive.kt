@@ -55,9 +55,17 @@ object PrivateDrive {
         return cipher.doFinal(b.copyOfRange(12,b.size)).toString(Charsets.UTF_8)
     }
     fun connected(c: Context) = prefs(c).contains("refresh")
-    private fun request(req: Request): JSONObject = http.newCall(req).execute().use { res ->
-        if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
-        JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+    // DocumentsProvider can be called in-process from the UI, not only through Binder.
+    internal fun <T> onIo(block: () -> T): T =
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { block() }
+        else block()
+
+    private fun request(req: Request): JSONObject = onIo {
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IOException("HTTP ${res.code}")
+            JSONObject(res.body?.string().orEmpty().ifBlank { "{}" })
+        }
     }
     private fun post(path: String, body: JSONObject = JSONObject(), bearer: String? = null): JSONObject {
         val req = Request.Builder().url(ORIGIN + path).post(body.toString().toRequestBody(jsonType))
@@ -125,10 +133,10 @@ object PrivateDrive {
         require(!meta.folder)
         val url=if(meta.mime.startsWith("application/vnd.google-apps.")) idPath(id).appendPath("export").appendQueryParameter("mimeType","application/pdf")
             else idPath(id).appendQueryParameter("alt","media")
-        http.newCall(auth(c,url.build().toString()).build()).execute().use { res ->
+        onIo { http.newCall(auth(c,url.build().toString()).build()).execute().use { res ->
             if(!res.isSuccessful)throw IOException("HTTP ${res.code}")
             res.body?.byteStream()?.use { it.copyTo(out) } ?: throw IOException("No body")
-        }
+        } }
     }
     fun uploadExisting(c:Context,id:String,file:File){
         val meta=details(c,id)
