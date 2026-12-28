@@ -107,6 +107,7 @@ internal fun MediaPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showVolumeDialog by remember { mutableStateOf(false) }
+    var seekDirection by remember { mutableIntStateOf(0) }
     var toolbarFocused by remember { mutableStateOf(false) }
     var toolbarSession by remember { mutableStateOf(false) }
     var toolbarRequested by remember { mutableStateOf(false) }
@@ -157,8 +158,14 @@ internal fun MediaPlayerScreen(
     }
 
     val handleKeys: (KeyEvent) -> Boolean = { ev ->
-        if (ev.type != KeyEventType.KeyDown) false else when (ev.key) {
+        if (ev.type == KeyEventType.KeyUp && seekDirection != 0 &&
+            (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)) {
+            if ((ev.key == Key.DirectionLeft && seekDirection == -1) ||
+                (ev.key == Key.DirectionRight && seekDirection == 1)) seekDirection = 0
+            true
+        } else if (ev.type != KeyEventType.KeyDown) false else when (ev.key) {
             Key.DirectionUp -> if (!toolbarSession && !toolbarFocused) {
+                seekDirection = 0
                 showControls()
                 toolbarSession = true
                 toolbarRequested = true
@@ -172,11 +179,13 @@ internal fun MediaPlayerScreen(
                 true
             } else true
             Key.DirectionLeft -> if (!controlsFocused) {
+                seekDirection = -1
                 showControls()
                 playerState.seekTo((playerState.sliderPos - 50f).coerceAtLeast(0f))
                 true
             } else false
             Key.DirectionRight -> if (!controlsFocused) {
+                seekDirection = 1
                 showControls()
                 playerState.seekTo((playerState.sliderPos + 50f).coerceAtMost(1000f))
                 true
@@ -229,7 +238,7 @@ internal fun MediaPlayerScreen(
                 .clickable { showControls(); playbackFR.requestFocus() }
         )
 
-        Box(Modifier.fillMaxSize().focusRequester(playbackFR).focusable())
+        Box(Modifier.fillMaxSize().focusRequester(playbackFR).onFocusChanged { if (!it.isFocused) seekDirection = 0 }.focusable())
 
         if (playerState.isLoading) {
             CircularWavyProgressIndicator(
@@ -343,8 +352,8 @@ internal fun MediaPlayerScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = colors.secondaryContainer) {
-                        Icon(Icons.Outlined.FastRewind, "Rewind", tint = Color.White, modifier = Modifier.padding(10.dp).size(24.dp))
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = if (seekDirection == -1) colors.primary else colors.secondaryContainer) {
+                        Icon(Icons.Outlined.FastRewind, "Rewind", tint = if (seekDirection == -1) colors.onPrimary else Color.White, modifier = Modifier.padding(10.dp).size(24.dp))
                     }
                     Spacer(Modifier.width(8.dp))
                     Surface(shape = androidx.compose.foundation.shape.CircleShape, color = colors.primary) {
@@ -356,8 +365,8 @@ internal fun MediaPlayerScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = colors.secondaryContainer) {
-                        Icon(Icons.Outlined.FastForward, "Forward", tint = Color.White, modifier = Modifier.padding(10.dp).size(24.dp))
+                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = if (seekDirection == 1) colors.primary else colors.secondaryContainer) {
+                        Icon(Icons.Outlined.FastForward, "Forward", tint = if (seekDirection == 1) colors.onPrimary else Color.White, modifier = Modifier.padding(10.dp).size(24.dp))
                     }
                 }
             }
