@@ -108,6 +108,7 @@ internal fun MediaPlayerScreen(
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showVolumeDialog by remember { mutableStateOf(false) }
     var seekDirection by remember { mutableIntStateOf(0) }
+    var lastSeekAt by remember { mutableLongStateOf(0L) }
     var toolbarFocused by remember { mutableStateOf(false) }
     var toolbarSession by remember { mutableStateOf(false) }
     var toolbarRequested by remember { mutableStateOf(false) }
@@ -157,6 +158,33 @@ internal fun MediaPlayerScreen(
         interactionTick++
     }
 
+    fun seekBy(direction: Int, event: KeyEvent) {
+        val native = event.nativeKeyEvent
+        val now = native.eventTime
+        if (native.repeatCount > 0 && now - lastSeekAt < 350L) return
+        val duration = playerState.duration
+        if (!duration.isFinite() || duration <= 0.0) return
+        lastSeekAt = now
+        val held = (now - native.downTime).coerceAtLeast(0L)
+        val seconds = when {
+            held < 1000L -> 5.0
+            held < 3000L -> 10.0
+            else -> 20.0
+        }.coerceAtMost(duration * 0.05)
+        val target = (playerState.sliderPos + (direction * seconds / duration * 1000.0).toFloat()).coerceIn(0f, 1000f)
+        // The library stops position updates when paused; each key must use the new target.
+        playerState.sliderPos = target
+        playerState.seekTo(target)
+    }
+    fun displayedPosition(): String {
+        if (playerState.isPlaying || playerState.duration <= 0.0) return playerState.positionText
+        val seconds = (playerState.duration * playerState.sliderPos / 1000.0).toLong().coerceAtLeast(0L)
+        val h = seconds / 3600
+        val m = (seconds / 60) % 60
+        val s = seconds % 60
+        return if (h > 0) "%02d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
     val handleKeys: (KeyEvent) -> Boolean = { ev ->
         if (ev.type == KeyEventType.KeyUp && seekDirection != 0 &&
             (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)) {
@@ -181,13 +209,13 @@ internal fun MediaPlayerScreen(
             Key.DirectionLeft -> if (!controlsFocused) {
                 seekDirection = -1
                 showControls()
-                playerState.seekTo((playerState.sliderPos - 50f).coerceAtLeast(0f))
+                seekBy(-1, ev)
                 true
             } else false
             Key.DirectionRight -> if (!controlsFocused) {
                 seekDirection = 1
                 showControls()
-                playerState.seekTo((playerState.sliderPos + 50f).coerceAtMost(1000f))
+                seekBy(1, ev)
                 true
             } else false
             Key.Enter, Key.NumPadEnter, Key.DirectionCenter ->
@@ -321,7 +349,7 @@ internal fun MediaPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(playerState.positionText, style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Text(displayedPosition(), style = MaterialTheme.typography.labelMedium, color = Color.White)
                     Slider(
                         value = playerState.sliderPos,
                         onValueChange = {
@@ -396,19 +424,12 @@ private fun PlaybackSpeedDialog(
     onDismiss: () -> Unit,
     onSelect: (Float) -> Unit
 ) {
-    var selected by remember { mutableFloatStateOf(currentSpeed) }
-
+    val selectedFocus = remember { FocusRequester() }
+    val focusSpeed = PLAYBACK_SPEEDS.minByOrNull { kotlin.math.abs(it - currentSpeed) } ?: 1f
     FluffyDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.playback_speed),
-        confirmButton = {
-            TextButton(onClick = { onSelect(selected); onDismiss() }) {
-                Text(stringResource(R.string.apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
+        confirmButton = {}
     ) {
         Column {
             PLAYBACK_SPEEDS.forEach { speed ->
@@ -416,15 +437,16 @@ private fun PlaybackSpeedDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (speed == focusSpeed) Modifier.focusRequester(selectedFocus) else Modifier)
                         .selectable(
-                            selected = selected == speed,
-                            onClick = { selected = speed }
+                            selected = currentSpeed == speed,
+                            onClick = { onSelect(speed); onDismiss() }
                         )
                         .padding(vertical = 12.dp, horizontal = 8.dp)
                 ) {
                     RadioButton(
-                        selected = selected == speed,
-                        onClick = { selected = speed },
+                        selected = currentSpeed == speed,
+                        onClick = null,
                         colors = RadioButtonDefaults.colors(
                             selectedColor = MaterialTheme.colorScheme.primary
                         )
@@ -437,6 +459,7 @@ private fun PlaybackSpeedDialog(
                 }
             }
         }
+        LaunchedEffect(Unit) { selectedFocus.requestFocus() }
     }
 }
 
