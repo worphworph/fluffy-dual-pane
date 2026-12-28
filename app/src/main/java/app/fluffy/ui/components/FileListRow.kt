@@ -287,6 +287,7 @@ fun FileListRow(
     paneRole: PaneRole = PaneRole.SINGLE,
     onSwitchPane: () -> Unit = {},
     onContextMenu: (() -> Unit)? = null,
+    rowFocusRequester: FocusRequester? = null,
 ) {
     val ctx = LocalContext.current
     val generation by DirectoryCounter.generation.collectAsState()
@@ -295,7 +296,8 @@ fun FileListRow(
         value = if (showFileCount && model.isDir) DirectoryCounter.count(ctx, model.uri) else null
     }
 
-    val mainFR = remember { FocusRequester() }
+    val fallbackMainFR = remember { FocusRequester() }
+    val mainFR = rowFocusRequester ?: fallbackMainFR
     val rightFR = remember { FocusRequester() }
     val cbFR = remember { FocusRequester() }
     fun openItem() {

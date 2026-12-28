@@ -285,6 +285,8 @@ fun FileBrowserScreen(
     var contextName by remember(currentDirKey) { mutableStateOf("") }
     var showFileContext by remember(currentDirKey) { mutableStateOf(false) }
     var contextDeleteTargets by remember(currentDirKey) { mutableStateOf<List<Uri>>(emptyList()) }
+    var contextOriginFocus by remember(currentDirKey) { mutableStateOf<FocusRequester?>(null) }
+    var topBarReturnFocus by remember(currentDirKey) { mutableStateOf<FocusRequester?>(null) }
     var requestTopBar by remember { mutableStateOf(false) }
     val overflowFocus = remember { FocusRequester() }
     LaunchedEffect(requestTopBar) {
@@ -468,6 +470,17 @@ fun FileBrowserScreen(
                     )
                 }
                 TopAppBar(
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        val returnFocus = topBarReturnFocus
+                        if (returnFocus != null && event.key == Key.DirectionDown) {
+                            if (event.type == KeyEventType.KeyUp) {
+                                topBarReturnFocus = null
+                                val returned = runCatching { returnFocus.requestFocus() }.getOrDefault(false)
+                                if (!returned) runCatching { paneContentFocus?.requestFocus() }
+                            }
+                            true
+                        } else false
+                    },
                     title = {
                         Text(
                             text = when (currentLocation) {
@@ -965,6 +978,7 @@ fun FileBrowserScreen(
             onClick: (() -> Unit)?,
             onExtractHere: (() -> Unit)?,
         ) {
+            val entryFocus = remember(model.uri) { FocusRequester() }
             if (isGrid) {
                 FileGridItem(
                     model = model,
@@ -996,12 +1010,14 @@ fun FileBrowserScreen(
                     onExtractHere = if (paneRole == PaneRole.TARGET) null else onExtractHere,
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
+                    rowFocusRequester = entryFocus,
                     onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
                         {
                             contextTargets = if (paneRole == PaneRole.SOURCE && anySelected)
                                 state.selectedItems.toList() + selectedFiles.map { Uri.fromFile(it) }
                             else listOf(model.uri)
                             contextName = model.name
+                            contextOriginFocus = entryFocus
                             showFileContext = true
                         }
                     },
@@ -1237,6 +1253,7 @@ fun FileBrowserScreen(
             Triple(Icons.Filled.Archive, "7z", { closeContext(false); show7zDialog = true })
         ) else buildList<Triple<ImageVector, String, () -> Unit>> {
             add(Triple(Icons.Filled.ArrowUpward, context.getString(R.string.go_to_top_bar), {
+                topBarReturnFocus = contextOriginFocus
                 closeContext(); requestTopBar = true
             }))
             if (paneRole == PaneRole.SOURCE) {
