@@ -330,6 +330,18 @@ fun FileBrowserScreen(
         else -> null
     }
 
+    var backFocusUri by remember { mutableStateOf<Uri?>(null) }
+    var backFromDirKey by remember { mutableStateOf<String?>(null) }
+    var backFocusReady by remember { mutableStateOf(false) }
+    fun goBackWithFocus() {
+        if (paneRole != PaneRole.SINGLE) {
+            backFocusUri = currentDirUri
+            backFromDirKey = currentDirKey
+            backFocusReady = false
+        }
+        onBack()
+    }
+
     val selectionAllowed = paneRole != PaneRole.TARGET
     val anySelected = selectionAllowed && (selected.isNotEmpty() || selectedFiles.isNotEmpty())
 
@@ -379,7 +391,7 @@ fun FileBrowserScreen(
     }
 
     BackHandler(enabled = backEnabled && canGoBack && !searchActive) {
-        onBack()
+        goBackWithFocus()
     }
 
     val totalItems = if (isFiltering) visibleCount else totalCount
@@ -498,7 +510,7 @@ fun FileBrowserScreen(
                     },
                     navigationIcon = {
                         if (canUp) {
-                            IconButton(onClick = onBack, modifier = toolbarFocusModifier) {
+                            IconButton(onClick = ::goBackWithFocus, modifier = toolbarFocusModifier) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
                             }
                         } else {
@@ -947,6 +959,24 @@ fun FileBrowserScreen(
         var scrollMemory by rememberSaveable { mutableStateOf(emptyMap<String, Int>()) }
         val listState = remember(scrollKey) { LazyListState(scrollMemory[scrollKey] ?: 0) }
         val gridState = remember(scrollKey) { LazyGridState(scrollMemory[scrollKey] ?: 0) }
+        LaunchedEffect(backFocusUri, currentDirKey, fileRows, shellRows, docRows) {
+            val target = backFocusUri ?: return@LaunchedEffect
+            if (currentDirKey == backFromDirKey) return@LaunchedEffect
+            val index = when {
+                isFileSystemDir -> fileRows.indexOfFirst { Uri.fromFile(it) == target }
+                isShellDir -> shellRows.indexOfFirst { it.uri == target }
+                else -> docRows.indexOfFirst { it.uri == target }
+            }
+            if (index >= 0) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+                backFocusReady = true
+            } else if (!state.isLoading) {
+                backFocusUri = null
+                backFromDirKey = null
+                backFocusReady = false
+            }
+        }
         val createdKey = state.createdItemKey
         LaunchedEffect(createdKey, isFileSystemDir, isGrid, fileRows, shellRows, docRows) {
             if (createdKey == null) return@LaunchedEffect
@@ -982,6 +1012,15 @@ fun FileBrowserScreen(
             onExtractHere: (() -> Unit)?,
         ) {
             val entryFocus = remember(model.uri) { FocusRequester() }
+            LaunchedEffect(backFocusReady, backFocusUri, currentDirKey) {
+                if (backFocusReady && backFocusUri == model.uri && currentDirKey != backFromDirKey) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    runCatching { entryFocus.requestFocus() }
+                    backFocusUri = null
+                    backFromDirKey = null
+                    backFocusReady = false
+                }
+            }
             if (isGrid) {
                 FileGridItem(
                     model = model,
@@ -1061,7 +1100,7 @@ fun FileBrowserScreen(
                 if (isEmptyFolder) {
                     EmptyFolderView(
                         pv = it,
-                        onBack = onBack,
+                        onBack = ::goBackWithFocus,
                         canUp = canUp,
                         onShowQuickAccess = onShowQuickAccess,
                         panelModifier = contentFocusModifier,
