@@ -14,6 +14,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.floor
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
@@ -202,7 +203,8 @@ private class PdfDoc(
         }
 
     // Android's affine matrix renders just the visible subsection at screen pixel density.
-    // Allocation is bounded by the visible viewport, independent of the zoom factor.
+    // A quarter-viewport buffer on each side covers one D-pad pan step.
+    // Allocation stays bounded by viewport size, never the full zoomed page.
     suspend fun renderVisible(request: PdfViewportRequest): PdfViewportTile? =
         withContext(Dispatchers.IO) {
             synchronized(rendererLock) {
@@ -212,10 +214,12 @@ private class PdfDoc(
                     val scale = fit * request.zoom
                     val left = (request.width - page.width * scale) / 2f + request.offset.x
                     val top = (request.height - page.height * scale) / 2f + request.offset.y
-                    val x0 = floor(left).toInt().coerceIn(0, request.width)
-                    val y0 = floor(top).toInt().coerceIn(0, request.height)
-                    val x1 = ceil(left + page.width * scale).toInt().coerceIn(0, request.width)
-                    val y1 = ceil(top + page.height * scale).toInt().coerceIn(0, request.height)
+                    val padX = (request.width / 4).coerceAtMost(512)
+                    val padY = (request.height / 4).coerceAtMost(512)
+                    val x0 = floor(left).toInt().coerceIn(-padX, request.width + padX)
+                    val y0 = floor(top).toInt().coerceIn(-padY, request.height + padY)
+                    val x1 = ceil(left + page.width * scale).toInt().coerceIn(-padX, request.width + padX)
+                    val y1 = ceil(top + page.height * scale).toInt().coerceIn(-padY, request.height + padY)
                     if (x1 <= x0 || y1 <= y0) return@synchronized null
                     val bitmap = createBitmap(x1 - x0, y1 - y0)
                     try {
@@ -671,16 +675,23 @@ private fun FullscreenPdfViewer(
                         }
                     }
 
-                    val visibleRequest = if (page == pagerState.currentPage && scaleAnim.value > 1.01f) {
-                        PdfViewportRequest(page, vw, vh, scaleAnim.value, offsetAnim.value)
+                    val activeZoom = page == pagerState.currentPage && scaleAnim.value > 1.01f
+                    val visibleRequest = if (activeZoom && !scaleAnim.isRunning) {
+                        // Snap render positions to a moderate grid so a continuous pan does
+                        // not cancel the render on every animation frame.
+                        val stepX = (vw / 8f).coerceAtLeast(1f)
+                        val stepY = (vh / 8f).coerceAtLeast(1f)
+                        val anchor = Offset(
+                            (offsetAnim.value.x / stepX).roundToInt() * stepX,
+                            (offsetAnim.value.y / stepY).roundToInt() * stepY
+                        )
+                        PdfViewportRequest(page, vw, vh, scaleAnim.value, anchor)
                     } else null
                     var sharpTile by remember(doc, page) { mutableStateOf<Pair<PdfViewportRequest, PdfViewportTile>?>(null) }
-                    LaunchedEffect(doc, visibleRequest) {
-                        sharpTile = null
+                    LaunchedEffect(doc, visibleRequest, activeZoom) {
+                        if (!activeZoom) { sharpTile = null; return@LaunchedEffect }
                         val request = visibleRequest ?: return@LaunchedEffect
-                        // While the user pans/zooms, the existing preview moves instantly.
-                        // Render a sharp tile only when the viewport settles.
-                        delay(100)
+                        // Keep displaying the last sharp tile until the buffered replacement arrives.
                         try {
                             doc?.renderVisible(request)?.let { sharpTile = request to it }
                         } catch (e: CancellationException) {
@@ -731,15 +742,20 @@ private fun FullscreenPdfViewer(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    val tile = sharpTile?.takeIf { it.first == visibleRequest }?.second
-                    if (tile != null) {
+                    val sharp = sharpTile?.takeIf { (request, _) ->
+                        activeZoom && request.pageIndex == page && request.width == vw && request.height == vh &&
+                            request.zoom == scaleAnim.value
+                    }
+                    if (sharp != null) {
+                        val (request, tile) = sharp
                         val filter = remember(colorMode, pdfDarkMode) {
                             if (pdfDarkMode) PdfColorMatrix.forMode(colorMode)?.let { ColorFilter.colorMatrix(it) } else null
                         }
-                        Canvas(Modifier.fillMaxSize()) {
+                        Canvas(Modifier.fillMaxSize().clipToBounds()) {
+                            val delta = offsetAnim.value - request.offset
                             drawImage(
                                 image = tile.bitmap.asImageBitmap(),
-                                topLeft = Offset(tile.left.toFloat(), tile.top.toFloat()),
+                                topLeft = Offset(tile.left.toFloat(), tile.top.toFloat()) + delta,
                                 colorFilter = filter
                             )
                         }
