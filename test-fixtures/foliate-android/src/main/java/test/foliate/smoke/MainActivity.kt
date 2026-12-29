@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         loadUrl(ENTRY)
-        handler.post(poll)
+        this@MainActivity.handler.post(poll)
     }
     private fun start(view:WebView,attempt:Int=0){
         if(started||failed||web!==view)return
