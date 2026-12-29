@@ -91,7 +91,7 @@ import java.security.MessageDigest
 @Composable private fun LibreraModeChoice(text:String,active:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
     var focused by remember{mutableStateOf(false)}
     val colors=MaterialTheme.colorScheme
-    Surface(
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp){Surface(
         onClick=onClick,shape=RoundedCornerShape(6.dp),
         color=if(active||focused)colors.primaryContainer.copy(alpha=if(active).85f else .45f) else Color.Transparent,
         border=BorderStroke(if(focused)2.dp else 1.dp,if(focused||active)colors.primary else colors.outlineVariant.copy(alpha=.35f)),
