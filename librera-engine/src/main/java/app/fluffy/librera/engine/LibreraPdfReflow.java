@@ -43,6 +43,18 @@ public final class LibreraPdfReflow {
         return html.replace("-<end-line>","").replace("- <end-line>","")
                 .replace("<end-line>"," ").replace("<pause>","").replace("<end-block>","");
     }
+    // A style element inside generated EPUBs can become visible text in the
+    // classic renderer. Keep image sizing on the image element, not in the document text.
+    static String imageTag(String path){
+        return "<img src=\""+path+"\" alt=\"\" style=\"max-width:100%;height:auto;\"/>";
+    }
+    static String pageXhtml(String html){
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title></title></head><body>"+html+"</body></html>";
+    }
+    /** Preserve source punctuation for the strict source-page comparison. */
+    static String normalizePage(String html){
+        return html.replace("<end-line>"," ").replace("<pause>","").replace("<end-block>","");
+    }
     /** Uses original classic native exporter and image data extraction; output is temporary. */
     public static void convert(MuPdfSession source,File target,Cancellation cancel)throws IOException{
         if(target.exists())throw new IOException("Reflow output already exists");
@@ -75,10 +87,10 @@ public final class LibreraPdfReflow {
                     String path="image-"+i+"-"+(++image)+extension;
                     entry(zip,"OEBPS/"+path,decoded,false);
                     manifest.append("<item id=\"img-").append(i).append('-').append(image).append("\" href=\"").append(path).append("\" media-type=\"").append(mime).append("\"/>");
-                    html=html.substring(0,begin)+"<img src=\""+path+"\" alt=\"\"/>"+html.substring(end+END.length());
+                    html=html.substring(0,begin)+imageTag(path)+html.substring(end+END.length());
                 }
                 String path=pageHref(i);
-                text(zip,"OEBPS/"+path,"<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title></title><style>img {max-width:100%; height:auto;}</style></head><body>"+html+"</body></html>");
+                text(zip,"OEBPS/"+path,pageXhtml(html));
                 manifest.append("<item id=\"p").append(i).append("\" href=\"").append(path).append("\" media-type=\"application/xhtml+xml\"/>");
                 spine.append("<itemref idref=\"p").append(i).append("\"/>");
             }
