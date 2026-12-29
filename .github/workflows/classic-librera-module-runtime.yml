@@ -111,6 +111,8 @@ jobs:
       # Exact product 4f96c4bd native build, all unit tests and Kotlin compilation passed
       # in 52591578971. This final retry is runtime validation, same product blobs/cache.
       # Exact product unit and debug compilation already passed run 52610348224.
+      - name: Exact source punctuation normalization and XHTML unit check
+        run: ./gradlew --build-cache :app:testDebugUnitTest -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native" --tests app.fluffy.librera.engine.LibreraNormalizationAcceptanceTest
       - name: Instrument remaining PDF conversion fidelity only
         run: |
           python3 - <<'PY'

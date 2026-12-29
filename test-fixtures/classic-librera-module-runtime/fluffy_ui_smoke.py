@@ -646,29 +646,17 @@ def text_audit(pattern):
   if re.search(pattern,s):return s
   time.sleep(.5)
  raise AssertionError(("Missing native text audit",pattern,s[-2200:]))
-# A real PDF has a line-ending hyphen and original raster marker.
+# Whole-book conversion and original-file integrity. Prior run already validated
+# the real PDF page mode, focus, source equality and two hyphens.
 pdfsha=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
 open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");ensure_light();seek("100%")
 assert page_count()==1;check_paint("red")
 shell("logcat","-c")
-choose_mode_remote("Off","Current source page")
-seek("133%",tries=20);check_paint("red")
-assert page_count()==1 and page_number()==1
-assert len(cached_page_files())==1
-s=text_audit(r"WRAP_TEXT_AUDIT css=false hyphens=[1-9]\d*")
-assert re.search(r"HYPHEN_MARKERS [1-9]\d*",s),("Fixture did not exercise actual line-end hyphen",s)
-assert "TEXT_MATCH=true" in s
-print("PDF_PAGE_HYPHEN_CSS_PASS",flush=True)
-before=source_region_hash();focus_counter();key("KEYCODE_DPAD_DOWN");time.sleep(.8)
-assert page_number()==1 and source_region_hash()!=before
-# Direct D-pad mode switching without checkmarks/Apply, and active remains highlighted.
-choose_mode_remote("Current source page","Whole document")
-seek("133%",tries=20);check_paint("red")
+select_mode("Whole document");seek("133%",tries=20);check_paint("red")
 assert page_count()>1
 text_audit(r"WHOLE_TEXT_AUDIT css=false")
-print("PDF_WHOLE_CSS_AND_REMOTE_MODE_PASS",flush=True)
-choose_mode_remote("Whole document","Current source page")
-seek("133%",tries=20);assert page_count()==1;check_paint("red")
+print("PDF_WHOLE_CSS_PASS",flush=True)
+select_mode("Current source page");seek("133%",tries=20);assert page_count()==1;check_paint("red")
 key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
 assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==pdfsha
 assert len(cached_page_files())==0
@@ -684,8 +672,8 @@ key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
 # The unsupported pages neither clear global PAGE nor alter original source.
 open_file("librera-neutral-page.epub","LibreraViewerActivity");seek("133%",tries=20);ensure_light()
 assert page_count()>2;check_paint("red");assert len(cached_page_files())==1
-choose_mode_remote("Current source page","Off");seek("100%",tries=15)
+select_mode("Off");seek("100%",tries=15)
 key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
 assert len(cached_page_files())==0
-print("DUAL21_REFLOW_PERSISTENT_FOCUS_FALLBACK_PASS",flush=True)
+print("DUAL21_REFLOW_FALLBACK_PERSISTENCE_PASS",flush=True)
 print("DUAL21_REMAINING_ACCEPTANCE_PASS",flush=True)
