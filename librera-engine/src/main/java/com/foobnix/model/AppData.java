@@ -1,0 +1,2 @@
+package com.foobnix.model;
+public final class AppData {private static final AppData INSTANCE=new AppData();public static AppData get(){return INSTANCE;}public java.util.List<SimpleMeta> getAllTextReplaces(){return java.util.Collections.emptyList();}}

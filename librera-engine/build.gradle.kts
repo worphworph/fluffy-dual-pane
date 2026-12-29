@@ -8,3 +8,4 @@ android {
     if (binaries != null) sourceSets.getByName("main").jniLibs.srcDir(binaries)
     consumerProguardFiles("consumer-rules.pro")
 }
+dependencies { implementation("net.lingala.zip4j:zip4j:2.11.6") }

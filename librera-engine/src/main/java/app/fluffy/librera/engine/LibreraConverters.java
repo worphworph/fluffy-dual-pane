@@ -15,6 +15,7 @@ public final class LibreraConverters {
         boolean ok=false;
         try{
             switch(ext){
+                case "fb2":case "fbd": ok=com.foobnix.ext.Fb2Extractor.get().convert(input.getPath(),target.getPath(),false,null);if(!ok)ok=com.foobnix.ext.Fb2Extractor.get().convert(input.getPath(),target.getPath(),true,null);break;
                 case "doc":ok=DocToEpub.convert(input.getPath(),target);break;
                 case "docx":ok=DocxToEpub.convert(input.getPath(),target);break;
                 case "odt":ok=OdtToEpub.convert(input.getPath(),target);break;
