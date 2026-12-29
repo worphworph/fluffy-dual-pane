@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.KeyEvent
 import android.webkit.CookieManager
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -18,6 +17,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,6 +77,8 @@ import app.fluffy.data.repository.AppSettings
 import app.fluffy.data.repository.SettingsRepository
 import app.fluffy.ui.theme.AppTheme
 import app.fluffy.ui.theme.appIsDarkTheme
+import app.fluffy.ui.util.PdfColorMode
+import app.fluffy.ui.viewers.ViewerActionBar
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
 import kotlin.math.roundToInt
@@ -99,6 +102,7 @@ private val trustedAssets = setOf(
         "reader.css",
         "reader.js",
         "reader-startup.js",
+        "reader-color.js",
         "foliate/view.js",
         "foliate/epubcfi.js",
         "foliate/progress.js",
@@ -159,6 +163,7 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     private val prefs by lazy { getSharedPreferences("integrated_foliate", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private val toolbarFocus = FocusRequester()
+    private val counterFocus = FocusRequester()
     private val failureFocus = FocusRequester()
     private var source by mutableStateOf<FoliateBookSource?>(null)
     private var openFailed by mutableStateOf(false)
@@ -176,6 +181,9 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     private var scale by mutableStateOf(1.0)
     private var dark by mutableStateOf<Boolean?>(null)
     private var initialDark = false
+    private var keepColorsOverride by mutableStateOf<Boolean?>(null)
+    private var initialKeepColors = false
+    private var calibratedScale = 2.0
     private lateinit var uri: Uri
     private lateinit var fileName: String
     private lateinit var identity: String
@@ -197,11 +205,16 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         scale = prefs.getFloat(if (comic) "scale_fixed" else "scale", 1f).toDouble()
             .coerceIn(if (comic) 1.0 else 0.7, if (comic) 5.0 else 2.5)
         dark = if (prefs.contains("dark")) prefs.getBoolean("dark", false) else null
+        keepColorsOverride = if (prefs.contains("keep_colors")) prefs.getBoolean("keep_colors", false) else null
+        calibratedScale = prefs.getFloat(if (comic) "preferred_scale_fixed" else "preferred_scale",
+            if(scale>1.01) scale.toFloat() else 2f).toDouble().coerceIn(1.1, if(comic)5.0 else 2.5)
         setContent {
             val appSettings = settings.settingsFlow.collectAsState(initial = AppSettings()).value
             val darkMode = dark ?: appIsDarkTheme(appSettings)
             initialDark = darkMode
-            AppTheme(settings = appSettings, darkTheme = darkMode) { ReaderScreen(darkMode) }
+            val keepColors = keepColorsOverride ?: (appSettings.pdfColorMode == PdfColorMode.COLOR_PRESERVING)
+            initialKeepColors = keepColors
+            AppTheme(settings = appSettings, darkTheme = darkMode) { ReaderScreen(darkMode, keepColors) }
         }
         traceStartup("source_preparing")
         handler.postDelayed(sourceDeadline, 45_000L)
@@ -276,12 +289,23 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
     }
     private fun go(target: String) = runJs("go(${JSONObject.quote(target)})")
     private fun turn(delta: Int) = runJs("turn($delta)")
-    private fun applyStyle(value: Double, darkMode: Boolean) = runJs("style($value,$darkMode)")
-    private fun changeScale(delta: Double, darkMode: Boolean) {
-        scale = (scale + delta).coerceIn(if (state.fixed) 1.0 else .7, if (state.fixed) 5.0 else 2.5)
-        prefs.edit().putFloat(if (state.fixed) "scale_fixed" else "scale", scale.toFloat()).apply()
-        applyStyle(scale, darkMode)
+    private fun applyStyle(value: Double, darkMode: Boolean, keepColors: Boolean) = runJs("style($value,$darkMode,$keepColors)")
+    private fun pan(dx: Double, dy: Double) = runJs("pan($dx,$dy)")
+    private fun setScale(value: Double, darkMode: Boolean, keepColors: Boolean, calibrate: Boolean) {
+        scale = value.coerceIn(if (state.fixed) 1.0 else .7, if (state.fixed) 5.0 else 2.5)
+        val editor=prefs.edit().putFloat(if (state.fixed) "scale_fixed" else "scale",scale.toFloat())
+        if(calibrate && scale>1.01) {
+            calibratedScale=scale
+            editor.putFloat(if(state.fixed) "preferred_scale_fixed" else "preferred_scale",scale.toFloat())
+        }
+        editor.apply()
+        applyStyle(scale,darkMode,keepColors)
     }
+    private fun changeScale(delta: Double, darkMode: Boolean, keepColors: Boolean) {
+        setScale(((scale+delta)*10).roundToInt()/10.0,darkMode,keepColors,true)
+    }
+    private fun toggleScale(darkMode:Boolean,keepColors:Boolean) =
+        setScale(if(kotlin.math.abs(scale-1.0)>0.01)1.0 else calibratedScale,darkMode,keepColors,false)
     private fun sourceMime(): String = when {
         fileName.endsWith(".cbz", true) -> "application/vnd.comicbook+zip"
         fileName.endsWith(".fb2.zip", true) || fileName.endsWith(".fbz", true) -> "application/x-zip-compressed-fb2"
@@ -391,7 +415,7 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 started = true
                 traceStartup("engine_ready")
                 val args = listOf(JSONObject.quote(fileName), book.size.toString(), JSONObject.quote(sourceMime()),
-                    JSONObject.quote(lastSavedCfi), scale.toString(), initialDark.toString()).joinToString(",")
+                    JSONObject.quote(lastSavedCfi), scale.toString(), initialDark.toString(), initialKeepColors.toString()).joinToString(",")
                 view.evaluateJavascript("if(window.fluffyReader){window.fluffyReader.setViewport(${view.width},${view.height});window.fluffyReader.open($args)}", null)
             } else if (attempt < 60) {
                 handler.postDelayed({ startEngine(view, book, attempt + 1) }, 150)
@@ -421,8 +445,8 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun ReaderScreen(darkMode: Boolean) {
-        var menuOpen by remember { mutableStateOf(false) }
+    private fun ReaderScreen(darkMode: Boolean, keepColors: Boolean) {
+        var counterFocused by remember { mutableStateOf(false) }
         var bookmarkOpen by remember { mutableStateOf(false) }
         var outlineOpen by remember { mutableStateOf(false) }
         var searchOpen by remember { mutableStateOf(false) }
@@ -430,9 +454,12 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         LaunchedEffect(Unit) { withFrameNanos { }; runCatching { toolbarFocus.requestFocus() } }
         LaunchedEffect(state.ready) {
             if (state.ready) {
-                webView?.isFocusable = true
-                webView?.isFocusableInTouchMode = true
-                if (!menuOpen && !bookmarkOpen && !outlineOpen && !searchOpen) webView?.requestFocus()
+                // Native PDF convention: D-pad navigation lives in the focusable counter,
+                // not the Android WebView (which otherwise captures arrows sideways).
+                if (!bookmarkOpen && !outlineOpen && !searchOpen) {
+                    withFrameNanos {}
+                    runCatching { counterFocus.requestFocus() }
+                }
             }
         }
         LaunchedEffect(failed) {
@@ -441,42 +468,62 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         Scaffold(topBar = {
             TopAppBar(
                 modifier = Modifier.onPreviewKeyEvent { e ->
-                    if (e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
+                    if (!counterFocused && e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown) {
                         if (failed) runCatching { failureFocus.requestFocus() }
-                        else if (state.ready) webView?.requestFocus()
+                        else if (state.ready) runCatching { counterFocus.requestFocus() }
                         true
-                    } else e.key == Key.DirectionDown && e.type == KeyEventType.KeyUp
+                    } else !counterFocused && e.key == Key.DirectionDown && e.type == KeyEventType.KeyUp
                 },
-                title = { Text(if (state.ready) "${(state.progress * 100).roundToInt()}% · $fileName" else fileName,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                        if(state.ready) FoliateProgressCounter(
+                            progress=state.progress,
+                            focusRequester=counterFocus,
+                            panMode=state.fixed&&scale>1.01,
+                            actions=FoliateCounterActions(
+                                step=::turn,
+                                pan=::pan,
+                                scale={delta->changeScale(delta,darkMode,keepColors)},
+                                toggleScale={toggleScale(darkMode,keepColors)},
+                                jump={if(state.toc.isNotEmpty())outlineOpen=true}
+                            ),
+                            onFocused={counterFocused=it}
+                        )
+                        Text(fileName,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                },
                 navigationIcon = { IconButton(onClick = { finish() }, modifier = Modifier.focusRequester(toolbarFocus)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } },
                 actions = {
                     IconButton(enabled = state.ready, onClick = {
-                        changeScale(-.15, darkMode)
+                        changeScale(-.1, darkMode, keepColors)
                     }) { Icon(Icons.Filled.Remove, contentDescription = "−") }
                     Text("${(scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                     IconButton(enabled = state.ready, onClick = {
-                        changeScale(.15, darkMode)
+                        changeScale(.1, darkMode, keepColors)
                     }) { Icon(Icons.Filled.Add, contentDescription = "+") }
                     IconButton(enabled = state.ready, onClick = {
                         dark = !darkMode; prefs.edit().putBoolean("dark", !darkMode).apply()
-                        applyStyle(scale, !darkMode)
+                        applyStyle(scale, !darkMode, keepColors)
                     }) {
                         Icon(if (darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
                             contentDescription = stringResource(if (darkMode) R.string.switch_to_light else R.string.switch_to_dark))
                     }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
-                        }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            val close = { menuOpen = false }
+                    ViewerActionBar(
+                        uri = uri,
+                        onDeleted = { finish() },
+                        keepColors = keepColors,
+                        onKeepColorsChange = { keep ->
+                            keepColorsOverride=keep
+                            prefs.edit().putBoolean("keep_colors",keep).apply()
+                            applyStyle(scale,darkMode,keep)
+                        },
+                        extraMenuItems = { close ->
                             ReaderBookmarkMenuItem(close, state.ready && state.cfi.isNotBlank()) { bookmarkOpen = true }
-                            ReaderFeatureMenuItem(Icons.Filled.List, R.string.ebook_contents, close, state.ready) { outlineOpen = true }
-                            if (state.searchable) ReaderFeatureMenuItem(Icons.Filled.Search, R.string.ebook_search, close, state.ready) { searchOpen = true }
+                            ReaderFeatureMenuItem(Icons.Filled.List, R.string.ebook_contents, close, state.ready && state.toc.isNotEmpty()) { outlineOpen = true }
+                            ReaderFeatureMenuItem(Icons.Filled.Search, R.string.pdf_find, close, state.ready && state.searchable) { searchOpen = true }
                         }
-                    }
+                    )
                 }
             )
         }) { padding ->
@@ -506,8 +553,8 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
         }
         if (bookmarkOpen && state.cfi.isNotBlank()) ReaderBookmarksForDocument(
             documentId = identity, currentPosition = ReaderPosition(ReaderPositionKind.FOLIATE_CFI, state.cfi),
-            currentTitle = state.label, onOpen = { go(it.value); webView?.requestFocus() },
-            onDismiss = { bookmarkOpen = false; webView?.requestFocus() })
+            currentTitle = state.label, onOpen = { go(it.value); runCatching { counterFocus.requestFocus() } },
+            onDismiss = { bookmarkOpen = false; runCatching { counterFocus.requestFocus() } })
         if (outlineOpen) {
             // The document can publish relocation/progress events while this dialog is open.
             // Keep the TOC immutable for its lifetime so focus never rebuilds the list.
@@ -520,21 +567,21 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 onChoose = { index ->
                     targets.getOrNull(index)?.let { go(it.target) }
                     outlineOpen = false
-                    webView?.requestFocus()
+                    runCatching { counterFocus.requestFocus() }
                 },
-                onDismiss = { outlineOpen = false; webView?.requestFocus() }
+                onDismiss = { outlineOpen = false; runCatching { counterFocus.requestFocus() } }
             )
         }
         if (searchOpen) {
             var query by remember { mutableStateOf("") }
-            fun closeSearch() { runJs("cancelSearch()"); searchOpen = false; webView?.requestFocus() }
+            fun closeSearch() { runJs("cancelSearch()"); searchOpen = false; runCatching { counterFocus.requestFocus() } }
             AlertDialog(
                 onDismissRequest = ::closeSearch,
-                title = { Text(stringResource(R.string.ebook_search)) },
+                title = { Text(stringResource(R.string.pdf_find)) },
                 text = { Column {
                     OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Button(enabled = query.isNotBlank() && !state.busy, onClick = { runJs("find(${JSONObject.quote(query.trim())})") }) {
-                        Text(stringResource(R.string.ebook_search))
+                        Text(stringResource(R.string.pdf_find))
                     }
                     if (state.busy) CircularWavyProgressIndicator()
                     if (state.searchDone && state.results.isEmpty()) Text(stringResource(R.string.ebook_no_results))
@@ -547,19 +594,6 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 confirmButton = { TextButton(onClick = ::closeSearch) { Text(stringResource(R.string.close)) } }
             )
         }
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (state.ready && webView?.hasFocus() == true && event.keyCode in setOf(
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP)) {
-            if (event.action == KeyEvent.ACTION_DOWN) when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> turn(-1)
-                KeyEvent.KEYCODE_DPAD_RIGHT -> turn(1)
-                KeyEvent.KEYCODE_DPAD_UP -> runCatching { toolbarFocus.requestFocus() }
-            }
-            return true
-        }
-        return super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {

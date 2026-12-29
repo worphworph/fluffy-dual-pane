@@ -1,6 +1,7 @@
 // Fluffy wrapper around pinned foliate-js, local source only; no native JS bridge.
 import './foliate/view.js'
 import { openFoliateBook, ReaderStartupError } from './reader-startup.js'
+import { setPdfReaderPalette } from './reader-color.js'
 
 const view = document.createElement('foliate-view')
 document.body.append(view)
@@ -28,14 +29,16 @@ const flatten = (items, depth = 0) => (items ?? []).flatMap(item => [
     { label: String(item.label ?? ''), target: String(item.href ?? ''), depth },
     ...flatten(item.subitems, depth + 1)
 ]).filter(item => item.target)
-function style(scale, dark) {
+function style(scale, dark, keepColors = false) {
     document.body.classList.toggle('dark', dark)
+    setPdfReaderPalette(view, dark, keepColors)
     if (!view.renderer) return
     if (view.isFixedLayout) {
         view.renderer.setAttribute('zoom', scale <= 1 ? 'fit-page' : String(scale))
     } else {
-        const bg = dark ? '#101010' : '#fff', fg = dark ? '#f0f0f0' : '#151515'
-        // Keep embedded illustrations in their natural colors.
+        // Retain the light document baseline; the native PDF-equivalent matrix
+        // transforms the complete rendered page (text and illustrations).
+        const bg = '#fff', fg = '#151515'
         view.renderer.setStyles('html{font-size:' + Math.round(scale * 100) + '%!important;background:' + bg +
             '!important;color:' + fg + '!important}body{background:' + bg + '!important;color:' + fg + '!important}')
     }
@@ -49,7 +52,7 @@ view.addEventListener('relocate', event => {
     changed()
 })
 
-async function open(name, size, type, lastLocation, scale, dark) {
+async function open(name, size, type, lastLocation, scale, dark, keepColors = false) {
     try {
         await openFoliateBook(view, new RangeFile(name.toLowerCase(), size, type), lastLocation, () => {
             state.fixed = view.isFixedLayout
@@ -57,7 +60,7 @@ async function open(name, size, type, lastLocation, scale, dark) {
             state.toc = flatten(view.book.toc)
             if (!state.toc.length) state.toc = (view.book.sections ?? []).map((_, index) =>
                 ({ label: String(index + 1), target: '#index:' + index, depth: 0 }))
-            style(scale, dark)
+            style(scale, dark, keepColors)
         }, phase => { state.phase = phase; changed() })
         state.ready = true
         state.phase = 'ready'
@@ -75,6 +78,11 @@ async function turn(direction) {
     try { if (direction < 0) await view.prev(); else await view.next() }
     catch (_) { state.error = 'navigation_failed'; changed() }
     finally { turnBusy = false }
+}
+function pan(dx, dy) {
+    if (!state.ready || !view.isFixedLayout || !view.renderer) return
+    const renderer = view.renderer
+    renderer.scrollBy({ left: dx * renderer.clientWidth, top: dy * renderer.clientHeight, behavior: 'auto' })
 }
 async function go(target) {
     if (!state.ready) return
@@ -122,4 +130,4 @@ function setViewport(nativeWidth, nativeHeight) {
 function snapshot(previous) {
     return revision === previous ? null : JSON.stringify({ revision, ...state })
 }
-window.fluffyReader = { open, turn, go, style, find, cancelSearch, snapshot, setViewport }
+window.fluffyReader = { open, turn, pan, go, style, find, cancelSearch, snapshot, setViewport }

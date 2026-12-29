@@ -445,7 +445,7 @@
     <string name="quick_change_icon">Zmień ikonę</string>
     <string name="shortcut_icon_cloud">Chmura</string>
     <string name="shortcut_icon_sd">Karta SD</string>
-    <string name="reader_bookmarks">Zakładki czytania</string>
+    <string name="reader_bookmarks">Zakładki do czytania</string>
     <string name="reader_bookmark_add">Dodaj bieżące miejsce</string>
     <string name="reader_bookmark_saved">Bieżące miejsce zapisane</string>
     <string name="reader_bookmarks_empty">Brak zakładek w tym dokumencie.</string>
@@ -453,7 +453,7 @@
     <string name="reader_bookmark_location">Zapisane miejsce</string>
     <string name="reader_bookmark_remove">Usuń zakładkę</string>
     <string name="setting_enable_integrated_reader">Zintegrowany czytnik (eksperymentalny)</string>
-    <string name="setting_enable_integrated_reader_desc">Używaj nowego czytnika PDF, EPUB, CBZ, MOBI, AZW3 i FB2. Wyłączenie zachowuje dotychczasowe czytniki.</string>
+    <string name="setting_enable_integrated_reader_desc">Używaj zintegrowanego czytnika PDF, EPUB, CBZ, MOBI, AZW, AZW3 i FB2. Ma pierwszeństwo przed pozostałymi przełącznikami czytników; po wyłączeniu obowiązują ich ustawienia.</string>
     <string name="reader_use_fallback">Otwórz w poprzednim czytniku e-booków</string>
     <string name="reader_startup_source_error">Nie udało się odczytać pliku.</string>
     <string name="reader_startup_engine_error">Czytnik nie uruchomił się w wyznaczonym czasie.</string>
