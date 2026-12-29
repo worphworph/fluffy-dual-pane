@@ -1,11 +1,12 @@
 """Test only the real Fluffy UI entrypoint on an ephemeral emulator, never a user device."""
 import pathlib,re,struct,subprocess,sys,time,xml.etree.ElementTree as ET,zipfile
 APK=pathlib.Path(sys.argv[1])
-PKG="com.worphworph.fluffy.dualpane"
+PKG="com.worphworph.fluffy.dualpane.debug"
 ADB=["adb","-s","emulator-5554"]
 FIX=pathlib.Path(__file__).parent/"src/main/assets"
 def call(*args,timeout=20):
- return subprocess.check_output(ADB+list(args),timeout=timeout,stderr=subprocess.STDOUT)
+ try:return subprocess.check_output(ADB+list(args),timeout=timeout,stderr=subprocess.STDOUT)
+ except subprocess.CalledProcessError as e:raise RuntimeError(f"ADB {args} failed: {e.output.decode(errors=\"replace\")}") from e
 def shell(*args,timeout=20):return call("shell",*args,timeout=timeout).decode(errors="replace")
 def key(k):shell("input","keyevent",k);time.sleep(.4)
 def dump():
@@ -34,9 +35,18 @@ def wait_activity(name):
   time.sleep(.5)
  raise RuntimeError("No "+name+"; "+foreground())
 def start():
- shell("am","start","-n",PKG+"/.MainActivity");wait_activity("MainActivity");time.sleep(2)
+ shell("am","start","-n",PKG+"/app.fluffy.MainActivity");wait_activity("MainActivity");time.sleep(2)
 def cold():
  shell("am","force-stop",PKG);start()
+def focus_counter():
+ def is_counter(n):
+  return n.get("focused")=="true" and any(re.search(r"/\s*\d+",child.get("text","")+" "+child.get("content-desc","")) for child in n.iter("node"))
+ for direction in ("KEYCODE_DPAD_LEFT","KEYCODE_DPAD_RIGHT"):
+  for _ in range(7):
+   root=dump()
+   if any(is_counter(n) for n in root.iter("node")):return
+   key(direction)
+ raise RuntimeError("Cannot focus page counter: "+str(labels(root)))
 def manager_settings():
  # Settings icon is the real toolbar entrypoint; never change private preferences by shell.
  tap("Settings");time.sleep(.4)
@@ -106,10 +116,12 @@ def memory(tag):
  print("FLUFFY_MEMORY",tag,"pid",pid,"native",sorted(found),"memory",lines[-4:],flush=True)
  return found
 call("install","-r",str(APK),timeout=60)
-shell("appops","set",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
+print("FLUFFY_TEST_PACKAGE",shell("pm","path",PKG),flush=True)
+shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
 call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
+for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Download/librera-neutral.{ext}")
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
@@ -123,9 +135,9 @@ assert not memory("coldOn"),"reader mapped merely because switch ON"
 open_file("librera-neutral.pdf","LibreraViewerActivity")
 check_paint("red")
 assert "libmupdf.so" in memory("reading"),"expected MuPDF native mapping not observed"
-key("KEYCODE_DPAD_DOWN");check_paint("blue")
+focus_counter();key("KEYCODE_DPAD_DOWN");check_paint("blue")
 # Native toolbar's short OK toggles calibrated zoom; Down then Up remain D-pad paths.
-key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER")
+focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER");seek("100%",tries=10)
 tap("More")
 root=dump();ordered=["Reading bookmarks","Table of contents","Find text","Info","Keep colors","Share","Delete"]
 ys=[]
@@ -140,9 +152,17 @@ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClo
 open_file("librera-neutral.epub","LibreraViewerActivity")
 seek("/ 2",tries=15)
 tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")
+seek("2",tries=10)
+check_paint("blue")
 print("FLUFFY_EPUB_TOC_PASS",flush=True)
 key("KEYCODE_BACK");wait_activity("MainActivity")
+for ext in ("txt","html"):
+ open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
+print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
+for ext in ("txt","html"):
+ open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
+print("FLUFFY_NATIVE_TEXT_ROUTE_OFF_PASS",flush=True)
 open_file("librera-neutral.pdf","PdfViewerActivity")
 check_paint("red")
 print("FLUFFY_UI_ALL_PASS",flush=True)
