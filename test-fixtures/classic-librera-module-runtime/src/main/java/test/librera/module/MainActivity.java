@@ -31,7 +31,7 @@ public final class MainActivity extends Activity{
  renderBook(asset("neutral.pdf"),false,"RED",false);
  renderBook(asset("neutral.epub"),true,"RED",true);
  for(String n:new String[]{"neutral.fb2","neutral.fb2.zip","test.doc","test.docx","test.odt","test.rtf","sample-cp1252.mobi","sample-ncx.mobi","sample-unicode-uncompressed.mobi"}){
-   File target=new File(getCacheDir(),n+".epub");File converted=LibreraConverters.toEpub(asset(n),LibreraFormat.extension(n),target);renderBook(converted,true,n.startsWith("neutral.fb2")?"NEUTRAL":null,false);
+   File workspace=new File(getCacheDir(),"convert-"+n);require(workspace.mkdirs()||workspace.isDirectory(),"converter workspace");File target=new File(workspace,"converted.epub");File converted=LibreraConverters.toEpub(asset(n),LibreraFormat.extension(n),target);renderBook(converted,true,n.startsWith("neutral.fb2")?"NEUTRAL":null,false);
  }
  for(String n:new String[]{"neutral.cbz","neutral.cbr"}){
   try(ComicSession session=ComicSession.open(asset(n))){require(session.pageCount()==2,"comic count");for(int i=0;i<2;i++){Bitmap img=session.render(i,64,64,new RectF(0,0,1,1));require((img.getPixel(32,32)&0xffffff)==(i==0?0xff0000:0x0000ff),"comic pixel");img.recycle();}Log.i("ModuleSmoke","MODULE_PASS "+n+" two pages");}
