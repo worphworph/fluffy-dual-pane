@@ -73,6 +73,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -236,6 +238,8 @@ private fun FullscreenLibreraViewer(
 ) {
     val context = LocalContext.current
     val reflowPrefs=remember(context){LibreraReflowPreferences(context)}
+    var scrollSpeedPercent by remember(context){mutableIntStateOf(reflowPrefs.loadScrollSpeed())}
+    val currentScrollSpeed by rememberUpdatedState(scrollSpeedPercent)
     var startupPreference by remember(uri){mutableStateOf(reflowPrefs.load())}
     var startupMode by remember(uri){mutableStateOf(LibreraReflowMode.OFF)}
     var startupPdfText by remember(uri){mutableStateOf(false)}
@@ -670,7 +674,7 @@ private fun FullscreenLibreraViewer(
                     } else if(reflowMode==LibreraReflowMode.PAGE && isCurrentSourcePage && pageWrapInfo!=null) {
                         LibreraWrappedPageViewport(
                             doc=doc!!,info=pageWrapInfo!!,viewportW=vw,viewportH=vh,
-                            darkMode=pdfDarkMode,colorMode=colorMode,readerResumed=readerResumed,
+                            darkMode=pdfDarkMode,colorMode=colorMode,readerResumed=readerResumed,scrollSpeedPercent=scrollSpeedPercent,
                             onBoundary={direction->stepPage(direction)},
                             onRenderFailed={
                                 val failed=pageWrapInfo
@@ -742,7 +746,7 @@ private fun FullscreenLibreraViewer(
                     fun panBy(dx: Int, dy: Int,repeated:Boolean) {
                         if (!knownAspect || scaleAnim.isRunning || scaleAnim.value <= 1.01f) return
                         val bounds = LibreraPanBounds.from(pageFitWidth, pageFitHeight, vw, vh, scaleAnim.value)
-                        panMotion.move(offsetAnim.value, dx, dy, bounds,repeated) { offsetAnim.snapTo(it) }
+                        panMotion.move(offsetAnim.value, dx, dy, bounds,repeated,currentScrollSpeed) { offsetAnim.snapTo(it) }
                     }
 
                     LaunchedEffect(page, pagerState.currentPage, vw, vh) {
@@ -900,6 +904,8 @@ private fun FullscreenLibreraViewer(
             LibreraMenu.REFLOW -> LibreraReflowDialog(
                 mode = reflowMode,
                 fontSize = textSize,
+                scrollSpeedPercent = scrollSpeedPercent,
+                onScrollSpeedChange = { value -> scrollSpeedPercent=LibreraScrollSpeed.normalize(value);reflowPrefs.saveScrollSpeed(scrollSpeedPercent) },
                 onDismiss = closeReaderMenu,
                 onApply = { mode, size -> closeReaderMenu(); changeTextLayout(mode,size) }
             )
