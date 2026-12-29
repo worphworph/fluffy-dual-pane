@@ -78,6 +78,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,6 +87,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -125,6 +127,13 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
         super.attachBaseContext(ContextCompat.getContextForLanguage(newBase))
     }
 
+    private var readerResumed by mutableStateOf(false)
+    private var oledKeyHandler: ((KeyEvent) -> Boolean)? = null
+    override fun onResume() { super.onResume(); readerResumed = true }
+    override fun onPause() { readerResumed = false; oledKeyHandler = null; super.onPause() }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)
+
     private val settings: SettingsRepository by inject()
     private val io: SafIo by inject()
     companion object {
@@ -153,7 +162,8 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
                 val onColorModeChange: (PdfColorMode) -> Unit = { mode ->
                     readerColor = mode; prefs.edit().putString("mode",mode.name).apply()
                 }
-                FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange, onClose = { finish() })
+                FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange,
+                    readerResumed = readerResumed, setOledKeyHandler = { oledKeyHandler = it }, onClose = { finish() })
             }
         }
     }
@@ -212,6 +222,8 @@ private fun FullscreenLibreraViewer(
     io: SafIo,
     appSettings: AppSettings,
     onColorModeChange: (PdfColorMode) -> Unit,
+    readerResumed: Boolean,
+    setOledKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -325,16 +337,58 @@ private fun FullscreenLibreraViewer(
         setCustomZoom?.invoke(value)
     }
 
-    val initialDarkMode = appIsDarkTheme(appSettings)
+    val oledEnabled = appSettings.enableLibreraOled
+    val oled = remember(uri) { LibreraOledSession() }
+    val oledBrightness = LibreraOledPolicy.brightness(appSettings.libreraOledBrightness)
+    val initialDarkMode = oledEnabled || appIsDarkTheme(appSettings)
     var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
     val colorMode = appSettings.pdfColorMode
     var readerMenu by remember { mutableStateOf<LibreraMenu?>(null) }
     val closeReaderMenu = { readerMenu = null; runCatching { counterFocus.requestFocus() }; Unit }
+    var actionOverlayOpen by remember { mutableStateOf(false) }
+    val oledDialogOpen = editingPageNumber || readerMenu != null || actionOverlayOpen
+
+    // The timers exist only while this activity is resumed and the optional reader mode is on.
+    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.interactionEpoch) {
+        oled.resetVisibility()
+        if (!oledEnabled || !readerResumed || oledDialogOpen) return@LaunchedEffect
+        delay(LibreraOledPolicy.TOOLBAR_IDLE_MS)
+        oled.applyIdle(LibreraOledPolicy.TOOLBAR_IDLE_MS)
+        delay(LibreraOledPolicy.BLACK_IDLE_MS - LibreraOledPolicy.TOOLBAR_IDLE_MS)
+        oled.applyIdle(LibreraOledPolicy.BLACK_IDLE_MS)
+    }
+    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.blackout) {
+        if (!oledEnabled) { oled.resetShift(); return@LaunchedEffect }
+        if (!readerResumed || oledDialogOpen || oled.blackout) return@LaunchedEffect
+        while (true) { delay(LibreraOledPolicy.SHIFT_MS); oled.advanceShift() }
+    }
+    DisposableEffect(oledEnabled, readerResumed, oled) {
+        if (oledEnabled && readerResumed) setOledKeyHandler { event -> oled.handleKey(event.keyCode, event.action) }
+        else setOledKeyHandler(null)
+        onDispose { setOledKeyHandler(null); oled.resetWakeKey() }
+    }
+    BackHandler(enabled = oledEnabled && oled.blackout) { oled.interact() }
+    val oledTouch = if (oledEnabled) Modifier.pointerInput(oled) {
+        awaitPointerEventScope {
+            var wakingGesture = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.any { it.pressed && !it.previousPressed }) {
+                    wakingGesture = oled.interact() || wakingGesture
+                }
+                if (wakingGesture) event.changes.forEach { it.consume() }
+                if (event.changes.none { it.pressed }) wakingGesture = false
+            }
+        }
+    } else Modifier
 
     AppTheme(settings = appSettings, darkTheme = pdfDarkMode) {
+    Box(Modifier.fillMaxSize().then(oledTouch)) {
     Scaffold(
+        containerColor = if (oledEnabled) ComposeColor.Black else MaterialTheme.colorScheme.background,
         topBar = {
-            Box {
+            // Keep the same toolbar height and focus targets: only visual alpha changes.
+            Box(Modifier.graphicsLayer { alpha = if (!oledEnabled || oled.toolbarVisible) 1f else 0f }) {
                 TopAppBar(
                     title = {
                         if (editingPageNumber) {
@@ -440,7 +494,8 @@ private fun FullscreenLibreraViewer(
                                 LibreraMenuItem(Icons.Filled.Bookmark,R.string.reader_bookmarks,close) { readerMenu=LibreraMenu.BOOKMARKS }
                                 LibreraMenuItem(Icons.Filled.List,R.string.pdf_outline,close,doc?.canOutline==true) { readerMenu=LibreraMenu.OUTLINE }
                                 LibreraMenuItem(Icons.Filled.Search,R.string.pdf_find,close,doc?.canSearch==true) { readerMenu=LibreraMenu.SEARCH }
-                            }
+                            },
+                            onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
                         )
                     }
                 )
@@ -451,10 +506,19 @@ private fun FullscreenLibreraViewer(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                .background(if (oledEnabled) ComposeColor.Black else MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
+            // Reserve a symmetric two-pixel inset at the display layer only; pixel shifts never
+            // change viewport measurements, zoom, page layout or native render requests.
+            val oledShift = if (oledEnabled) Modifier.graphicsLayer {
+                val inset = LibreraOledPolicy.MAX_SHIFT_PX * 2f
+                scaleX = if (size.width > inset) (size.width - inset) / size.width else 1f
+                scaleY = if (size.height > inset) (size.height - inset) / size.height else 1f
+                translationX = if (size.width > inset) oled.shiftX.toFloat() else 0f
+                translationY = if (size.height > inset) oled.shiftY.toFloat() else 0f
+            } else Modifier
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize().then(oledShift), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
                 BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -474,6 +538,7 @@ private fun FullscreenLibreraViewer(
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
                     val panMotion = remember(page, context) { LibreraPanMotion(context, scope) }
                     DisposableEffect(panMotion) { onDispose { panMotion.stop() } }
+                    LaunchedEffect(readerResumed) { if (!readerResumed) panMotion.stop() }
                     var pageFitHeight by remember(page, vw, vh) { mutableFloatStateOf(vh.toFloat()) }
                     var pageFitWidth by remember(page, vw, vh) { mutableFloatStateOf(vw.toFloat()) }
                     var knownAspect by remember(page, vw, vh) { mutableStateOf(false) }
@@ -656,7 +721,13 @@ private fun FullscreenLibreraViewer(
                     }
                 }
             }
+            // Post-composition dimming: preserves the existing day/night and Keep colors matrices.
+            if (oledEnabled && oledBrightness < 1f) {
+                Box(Modifier.fillMaxSize().background(ComposeColor.Black.copy(alpha = 1f - oledBrightness)))
+            }
         }
+    }
+    if (oledEnabled && oled.blackout) Box(Modifier.fillMaxSize().background(ComposeColor.Black))
     }
     }
 

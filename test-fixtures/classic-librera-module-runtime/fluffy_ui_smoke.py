@@ -170,6 +170,102 @@ def pan_regression():
  key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClosePan")
  print("FLUFFY_PAN_ALL_PASS",flush=True)
 
+def rgba_screen():
+ raw=call("exec-out","screencap",timeout=15);w,h,_=struct.unpack_from("<III",raw)
+ return w,h,raw[-w*h*4:]
+def region_for(n):
+ return list(map(int,re.findall(r"\d+",n.get("bounds",""))))
+def region_bright(rect):
+ w,h,data=rgba_screen();x0,y0,x1,y1=rect;bright=count=0
+ for y in range(max(0,y0),min(h,y1),2):
+  for x in range(max(0,x0),min(w,x1),2):
+   i=(y*w+x)*4; bright+=max(data[i:i+3])>45;count+=1
+ return bright/max(1,count)
+def color_count(rgb,tol=12):
+ w,h,data=rgba_screen();count=0
+ for y in range(0,h,4):
+  for x in range(0,w,4):
+   i=(y*w+x)*4
+   if all(abs(data[i+j]-rgb[j])<=tol for j in range(3)):count+=1
+ return count
+def fine_marker():
+ w,h,data=rgba_screen()
+ q=red_centroid(data,w,h,4,1)
+ if not q:raise RuntimeError("OLED marker not visible")
+ return q
+def reader_black_ratio():
+ w,h,data=rgba_screen();black=total=0
+ # Main reader region only; exclude OS navigation/status bars on this phone emulator.
+ for y in range(int(h*.05),int(h*.95),4):
+  for x in range(0,w,4):
+   i=(y*w+x)*4;black+=max(data[i:i+3])<5;total+=1
+ return black/max(1,total)
+def oled_regression():
+ manager_settings();toggle("Librera OLED mode");key("KEYCODE_BACK")
+ open_file("librera-neutral.pdf","LibreraViewerActivity")
+ key("KEYCODE_DPAD_LEFT");seek("Switch to light")
+ # Existing warm Sepia matrix on black text, dimmed from (255,235,184) to (204,188,147).
+ for _ in range(8):
+  warm=color_count((204,188,147),15)
+  if warm>30:break
+  time.sleep(.5)
+ assert warm>30,("OLED warm text absent",warm)
+ print("OLED_WARM_DIM_PASS",warm,flush=True)
+ # Keep existing overflow visible while active even beyond the toolbar idle timeout.
+ more=seek("More");rect=region_for(more);tapnode(more);seek("Keep colors")
+ time.sleep(6);assert region_bright(rect)>.005,"toolbar hidden while dropdown active"
+ tap("Keep colors");time.sleep(.5)
+ assert color_count((204,82,82),20)>100,"Keep colors + dim lost red chroma"
+ print("OLED_MENU_KEEP_COLORS_PASS",flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ open_file("librera-neutral-pan.pdf","LibreraViewerActivity")
+ key("KEYCODE_DPAD_LEFT");tap("Switch to light")
+ focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%");time.sleep(.5);focus_counter()
+ # Day mode remains original hue with post-render luminance scaling.
+ assert color_count((204,0,0),12)>100,"OLED day red not dimmed to80%"
+ before=fine_marker();more=seek("More");rect=region_for(more)
+ visible=region_bright(rect);assert visible>.005,"toolbar was never visible"
+ idle_start=time.monotonic()
+ time.sleep(7);hidden=region_bright(rect);shifted=fine_marker()
+ print("OLED_TOOLBAR_SHIFT",round(visible,4),round(hidden,4),tuple(round(x,2) for x in before[:2]),tuple(round(x,2) for x in shifted[:2]),flush=True)
+ assert hidden<.002,"toolbar did not hide"
+ delta=max(abs(before[0]-shifted[0]),abs(before[1]-shifted[1]))
+ assert .4<=delta<=4.5,"pixel shift missing or unsafe"
+ # This isolated debug build uses accelerated shift/blackout constants; unit tests
+ # separately verified the unmodified production 60s and 300s thresholds.
+ time.sleep(max(0,24-(time.monotonic()-idle_start)));preblack=fine_marker()
+ time.sleep(8);ratio=reader_black_ratio();print("OLED_BLACKOUT_RATIO",ratio,flush=True)
+ assert ratio>.998,"reader did not black out"
+ shell("input","keyevent","KEYCODE_DPAD_DOWN");time.sleep(.7)
+ woke=fine_marker();seek("200%")
+ assert abs(woke[0]-preblack[0])<5 and abs(woke[1]-preblack[1])<5,("wake key moved page",preblack,woke)
+ assert region_bright(rect)>.005,"wake did not reveal toolbar"
+ focus_counter();shell("input","keyevent","KEYCODE_DPAD_DOWN");time.sleep(.5);nextpoint=fine_marker()
+ assert woke[1]-nextpoint[1]>15,"second key did not pan"
+ key("KEYCODE_DPAD_CENTER");seek("100%");time.sleep(.4);key("KEYCODE_DPAD_DOWN")
+ # Source blue is also reduced to 80%; original page navigation remains.
+ assert color_count((0,0,204),15)>100,"unzoomed next page wrong after OLED wake"
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ # Exercise the actual app settings slider, then verify the new luminance on a reopened reader.
+ manager_settings();tap("Librera OLED content brightness (%)",scroll=True);seek("80.0")
+ root=dump();slider=next((n for n in root.iter("node") if "SeekBar" in n.get("class","")),None)
+ if slider is None:raise RuntimeError("OLED brightness slider not exposed: "+str(labels(root)))
+ tapnode(slider);key("KEYCODE_DPAD_RIGHT")
+ root=dump();numbers=[]
+ for node in root.iter("node"):
+  val=node.get("text","")
+  if re.fullmatch(r"\d+\.\d",val):numbers.append((int(re.findall(r"\d+",node.get("bounds",""))[1]),float(val)))
+ assert numbers,("brightness value missing",labels(root))
+ chosen=min(numbers)[1];assert 30<=chosen<=100 and chosen!=80,("slider did not change",chosen)
+ tap("Apply");key("KEYCODE_BACK")
+ open_file("librera-neutral-pan.pdf","LibreraViewerActivity");key("KEYCODE_DPAD_LEFT");tap("Switch to light")
+ expected=round(255*chosen/100)
+ assert color_count((expected,0,0),15)>100,"adjusted OLED luminance not applied"
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ manager_settings();toggle("Librera OLED mode");key("KEYCODE_BACK")
+ print("FLUFFY_OLED_BRIGHTNESS_CHANGED",chosen,flush=True)
+ print("FLUFFY_OLED_ALL_PASS",flush=True)
+
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
  mem=shell("dumpsys","meminfo",PKG,timeout=20)
@@ -245,6 +341,7 @@ key("KEYCODE_BACK");wait_activity("MainActivity")
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)
+oled_regression()
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")

@@ -47,7 +47,7 @@ jobs:
           cp "$RUNNER_TEMP/LibMobiTest/tests/samples"/sample-{cp1252,ncx,unicode-uncompressed}.mobi test-fixtures/classic-librera-module-runtime/src/main/assets/
           cp "$RUNNER_TEMP/LibreraSource/app/src/test/resources/office"/test.{doc,docx,odt,rtf} test-fixtures/classic-librera-module-runtime/src/main/assets/
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev djvulibre-bin
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev djvulibre-bin ffmpeg
           NDK="$ANDROID_HOME/ndk/30.0.16248370"
           test -x "$NDK/ndk-build"
           mkdir -p "$HOME/.gradle"
@@ -121,6 +121,18 @@ jobs:
       # Retest only the manager memory acceptance after the delayed-toolbar harness fix.
       - name: Run full Fluffy regression tests before test-only APK assembly
         run: ./gradlew --build-cache test -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraOledSession.kt")
+          s=p.read_text()
+          for old,new in [("BLACK_IDLE_MS = 300_000L","BLACK_IDLE_MS = 30_000L"),("SHIFT_MS = 60_000L","SHIFT_MS = 6_000L")]:
+              assert s.count(old)==1
+              s=s.replace(old,new)
+          p.write_text(s)
+          print("ISOLATED_DEBUG_TIMERS toolbar=5000ms, shift=6000ms, blackout=30000ms; production source untouched")
+          PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
           set -euo pipefail
