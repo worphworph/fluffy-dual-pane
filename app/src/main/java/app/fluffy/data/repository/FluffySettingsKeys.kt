@@ -30,6 +30,8 @@ object FluffySettingsKeys {
     const val SETTING_LIBRERA_OLED_DESCRIPTION = "fluffy.settings.enable_librera_oled_desc"
     const val SETTING_LIBRERA_OLED_BRIGHTNESS = "fluffy.settings.librera_oled_brightness"
     const val SETTING_LIBRERA_OLED_BRIGHTNESS_DESCRIPTION = "fluffy.settings.librera_oled_brightness_desc"
+    const val SETTING_LIBRERA_OLED_SHIFT = "fluffy.settings.librera_oled_shift"
+    const val SETTING_LIBRERA_OLED_SHIFT_DESCRIPTION = "fluffy.settings.librera_oled_shift_desc"
     const val SETTING_PREFER_BUILTIN_VIEWERS = "fluffy.settings.setting_prefer_builtin_viewers"
     const val SETTING_PREFER_CR_MIME = "fluffy.settings.setting_prefer_cr_mime"
     const val SETTING_SHOW_FILE_COUNT = "fluffy.settings.setting_show_file_count"

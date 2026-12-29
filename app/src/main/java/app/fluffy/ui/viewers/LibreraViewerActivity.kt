@@ -167,6 +167,7 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
                 }
                 FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange,
                     onOledBrightnessChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledBrightness", value) } },
+                    onOledShiftChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledShift", value) } },
                     readerResumed = readerResumed, setOledKeyHandler = { oledKeyHandler = it }, onClose = { finish() })
             }
         }
@@ -227,6 +228,7 @@ private fun FullscreenLibreraViewer(
     appSettings: AppSettings,
     onColorModeChange: (PdfColorMode) -> Unit,
     onOledBrightnessChange: (Float) -> Unit,
+    onOledShiftChange: (Float) -> Unit,
     readerResumed: Boolean,
     setOledKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
@@ -378,6 +380,7 @@ private fun FullscreenLibreraViewer(
     val oledEnabled = appSettings.enableLibreraOled
     val oled = remember(uri) { LibreraOledSession() }
     val oledBrightness = LibreraOledPolicy.brightness(appSettings.libreraOledBrightness)
+    val oledShiftAmplitude = LibreraOledPolicy.shiftAmplitude(appSettings.libreraOledShift)
     val initialDarkMode = oledEnabled || appIsDarkTheme(appSettings)
     var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
     val colorMode = appSettings.pdfColorMode
@@ -395,7 +398,8 @@ private fun FullscreenLibreraViewer(
         delay(LibreraOledPolicy.BLACK_IDLE_MS - LibreraOledPolicy.TOOLBAR_IDLE_MS)
         oled.applyIdle(LibreraOledPolicy.BLACK_IDLE_MS)
     }
-    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.blackout) {
+    LaunchedEffect(oledShiftAmplitude) { oled.resetShift() }
+    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.blackout,oledShiftAmplitude) {
         if (!oledEnabled) { oled.resetShift(); return@LaunchedEffect }
         if (!readerResumed || oledDialogOpen || oled.blackout) return@LaunchedEffect
         while (true) { delay(LibreraOledPolicy.SHIFT_MS); oled.advanceShift() }
@@ -556,7 +560,10 @@ private fun FullscreenLibreraViewer(
                                 }
                                 if(active?.isTextReflowable==true || pdfTextAvailable)
                                     LibreraMenuItem(Icons.Filled.List,R.string.librera_text_reflow,close,!layoutBusy) { readerMenu=LibreraMenu.REFLOW }
-                                if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
+                                if (oledEnabled) {
+                                    LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
+                                    LibreraMenuItem(Icons.Filled.List,R.string.setting_librera_oled_shift,close) { readerMenu=LibreraMenu.OLED_SHIFT }
+                                }
                             },
                             onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
                         )
@@ -572,14 +579,14 @@ private fun FullscreenLibreraViewer(
                 .background(if (oledEnabled) ComposeColor.Black else MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
-            // Reserve a symmetric two-pixel inset at the display layer only; pixel shifts never
+            // Reserve the selected symmetric device-pixel inset at the display layer only; shifts never
             // change viewport measurements, zoom, page layout or native render requests.
             val oledShift = if (oledEnabled) Modifier.graphicsLayer {
-                val inset = LibreraOledPolicy.MAX_SHIFT_PX * 2f
+                val inset = oledShiftAmplitude * 2f
                 scaleX = if (size.width > inset) (size.width - inset) / size.width else 1f
                 scaleY = if (size.height > inset) (size.height - inset) / size.height else 1f
-                translationX = if (size.width > inset) oled.shiftX.toFloat() else 0f
-                translationY = if (size.height > inset) oled.shiftY.toFloat() else 0f
+                translationX = if (size.width > inset) oled.shiftX(oledShiftAmplitude).toFloat() else 0f
+                translationY = if (size.height > inset) oled.shiftY(oledShiftAmplitude).toFloat() else 0f
             } else Modifier
             if(layoutBusy) CircularWavyProgressIndicator()
             else HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize().then(oledShift), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
@@ -817,6 +824,13 @@ private fun FullscreenLibreraViewer(
                 min = 30f, max = 100f, step = 5f,
                 onDismiss = closeReaderMenu,
                 onValueSelected = { value -> onOledBrightnessChange(value); closeReaderMenu() }
+            )
+            LibreraMenu.OLED_SHIFT -> SliderSettingDialog(
+                title = stringResource(R.string.setting_librera_oled_shift),
+                currentValue = appSettings.libreraOledShift,
+                min = 1f, max = 8f, step = 1f,
+                onDismiss = closeReaderMenu,
+                onValueSelected = { value -> onOledShiftChange(value); closeReaderMenu() }
             )
             null -> Unit
         }

@@ -11,15 +11,21 @@ internal object LibreraOledPolicy {
     const val TOOLBAR_IDLE_MS = 5_000L
     const val BLACK_IDLE_MS = 300_000L
     const val SHIFT_MS = 60_000L
-    const val MAX_SHIFT_PX = 2
-    private val shifts = listOf(0 to 0, 2 to 0, 2 to 2, 0 to 2, -2 to 2, -2 to 0, -2 to -2, 0 to -2, 2 to -2)
+    const val DEFAULT_SHIFT_PX = 2
+    const val MAX_SHIFT_PX = 8
+    private val shifts = listOf(0 to 0, 1 to 0, 1 to 1, 0 to 1, -1 to 1, -1 to 0, -1 to -1, 0 to -1, 1 to -1)
 
     fun visibility(elapsedMs: Long) = LibreraOledVisibility(
         toolbar = elapsedMs < TOOLBAR_IDLE_MS,
         blackout = elapsedMs >= BLACK_IDLE_MS
     )
     fun brightness(percent: Float) = percent.coerceIn(30f, 100f) / 100f
-    fun shift(index: Int) = shifts[index.mod(shifts.size)]
+    fun shiftAmplitude(value:Float) = if(value.isFinite()) kotlin.math.round(value).toInt().coerceIn(1,MAX_SHIFT_PX) else DEFAULT_SHIFT_PX
+    fun shift(index: Int, amplitude:Int=DEFAULT_SHIFT_PX):Pair<Int,Int> {
+        val a=amplitude.coerceIn(1,MAX_SHIFT_PX)
+        val p=shifts[index.mod(shifts.size)]
+        return p.first*a to p.second*a
+    }
     fun nextShift(index: Int) = (index + 1) % shifts.size
 }
 
@@ -48,8 +54,8 @@ internal class LibreraOledSession {
     var blackout by mutableStateOf(false)
         private set
     private var shiftIndex by mutableStateOf(0)
-    val shiftX get() = LibreraOledPolicy.shift(shiftIndex).first
-    val shiftY get() = LibreraOledPolicy.shift(shiftIndex).second
+    fun shiftX(amplitude:Int) = LibreraOledPolicy.shift(shiftIndex,amplitude).first
+    fun shiftY(amplitude:Int) = LibreraOledPolicy.shift(shiftIndex,amplitude).second
     private val wakeGate = LibreraOledWakeGate()
 
     fun resetVisibility() { toolbarVisible = true; blackout = false }

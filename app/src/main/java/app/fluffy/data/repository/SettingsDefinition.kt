@@ -278,6 +278,16 @@ data class AppSettings(
     val libreraOledBrightness: Float = 80f,
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_LIBRERA_OLED_SHIFT,
+        descriptionKey = FluffySettingsKeys.SETTING_LIBRERA_OLED_SHIFT_DESCRIPTION,
+        category = General::class,
+        type = Slider::class,
+        min = 1f, max = 8f, step = 1f,
+        key = "librera_oled_shift"
+    )
+    val libreraOledShift: Float = 2f,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES,
         descriptionKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES_DESCRIPTION,
         category = System::class,

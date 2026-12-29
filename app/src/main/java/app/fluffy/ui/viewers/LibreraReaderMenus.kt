@@ -24,7 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_BRIGHTNESS,REFLOW }
+internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_BRIGHTNESS,REFLOW,OLED_SHIFT }
 @Composable internal fun LibreraMenuItem(icon:ImageVector,label:Int,close:()->Unit,enabled:Boolean=true,action:()->Unit){
     DropdownMenuItem(text={Text(stringResource(label))},leadingIcon={Icon(icon,null)},enabled=enabled,onClick={close();action()})
 }

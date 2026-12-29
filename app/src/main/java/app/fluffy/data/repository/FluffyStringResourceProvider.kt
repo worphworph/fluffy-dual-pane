@@ -33,6 +33,8 @@ private val settingsResources: Map<String, Int> = mapOf(
     FluffySettingsKeys.SETTING_LIBRERA_OLED_DESCRIPTION to R.string.setting_librera_oled_desc,
     FluffySettingsKeys.SETTING_LIBRERA_OLED_BRIGHTNESS to R.string.setting_librera_oled_brightness,
     FluffySettingsKeys.SETTING_LIBRERA_OLED_BRIGHTNESS_DESCRIPTION to R.string.setting_librera_oled_brightness_desc,
+    FluffySettingsKeys.SETTING_LIBRERA_OLED_SHIFT to R.string.setting_librera_oled_shift,
+    FluffySettingsKeys.SETTING_LIBRERA_OLED_SHIFT_DESCRIPTION to R.string.setting_librera_oled_shift_desc,
     FluffySettingsKeys.SETTING_PREFER_BUILTIN_VIEWERS to R.string.setting_prefer_builtin_viewers,
     FluffySettingsKeys.SETTING_PREFER_CR_MIME to R.string.setting_prefer_cr_mime,
     FluffySettingsKeys.SETTING_REMOTE_DOWNLOAD to R.string.setting_remote_download,
