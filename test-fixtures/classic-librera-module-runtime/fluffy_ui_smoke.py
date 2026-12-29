@@ -184,8 +184,14 @@ def pan_regression():
  gaps=[(b[0]-a[0])/1e6 for a,b in zip(heldSamples,heldSamples[1:])]
  jumps=[abs(b[1]-a[1]) for a,b in zip(heldSamples,heldSamples[1:])]
  repeats=[int(x) for x in re.findall(r"INJECT 20 0 (\d+)",logs)]
- print("PAN_HOLD_CLOCK",len(heldSamples),"repeats",repeats,"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),flush=True)
+ tapSamples=[(int(t),int(y)) for t,_,y in re.findall(r"(?<!HOLD_)FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+ transition=(heldSamples[0][0]-tapSamples[-1][0])/1e6 if heldSamples and tapSamples else -1
+ errors=[abs(j-dy*g/120.0) for j,g in zip(jumps,gaps)]
+ sorted_errors=sorted(errors)
+ print("PAN_HOLD_CLOCK",len(heldSamples),"repeats",repeats,"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),"tap_to_hold_ms",round(transition,2),"velocity_error_median_px",round(sorted_errors[len(sorted_errors)//2],2) if sorted_errors else -1,flush=True)
  assert repeats and max(repeats)>=5,("No explicit held-repeat input",logs[-1500:])
+ assert 0<=transition<=max(gaps,default=0)+17,("tap-to-hold hiatus",transition,gaps)
+ assert errors and sorted_errors[len(sorted_errors)//2]<4.5,("held linear velocity mismatch",errors)
  assert fourth[1]-held[1]>15 and abs(held[1]-settled[1])<5,(fourth,held,settled)
  assert len(heldSamples)>=6 and max(y for _,y in heldSamples)-min(y for _,y in heldSamples)>20,"Repeated held-key path not exercised"
  assert max(jumps,default=0)<80,"Held movement has large discontinuity"
@@ -490,10 +496,45 @@ except Exception as e:
  print("PAN_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("pan:"+str(e))
  if "MainActivity" not in foreground():key("KEYCODE_BACK");wait_activity("MainActivity")
 open_file("librera-neutral.epub","LibreraViewerActivity")
-seek("/ 2",tries=15)
-tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")
-seek("2",tries=10)
-check_paint("blue")
+seek("/ 2",tries=15);ensure_light()
+def focused_title(title):
+ root=dump()
+ return any(n.get("focused")=="true" and any(title in (c.get("text","")+" "+c.get("content-desc","")) for c in n.iter("node")) for n in root.iter("node"))
+def row_node(title):
+ for n in dump().iter("node"):
+  if title in (n.get("text","")+" "+n.get("content-desc","")):return n
+ raise RuntimeError("TOC title not visible: "+title)
+tap("More");tap("Table of contents");row_node("Neutral first")
+assert focused_title("Neutral first"),"Initial TOC focus missing"
+first=region_for(row_node("Neutral first"))
+key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral second"),"TOC second row not focused"
+key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral nested subsection with a long wrapped title for accessible remote selection"),"TOC nested row not focused"
+nested=region_for(row_node("Neutral nested subsection with a long wrapped title for accessible remote selection"))
+w,h,pixels=rgba_screen()
+x0,y0,x1,y1=nested
+green=0
+for y in range(max(0,y0),min(h,y1),2):
+ for x in range(max(0,x0),min(w,x1),2):
+  i=(y*w+x)*4;r,g,b=pixels[i:i+3];green+=g>r+30 and b>r+12
+assert green>30,("TOC green focus/label not visible",green,nested)
+assert nested[3]-nested[1]>first[3]-first[1],("Long TOC title did not wrap",first,nested)
+print("TOC_VISUAL_FOCUS_PASS",green,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
+key("KEYCODE_DPAD_DOWN");assert focused_title("Close"),"Close not reachable from last TOC row"
+key("KEYCODE_DPAD_CENTER");focus_counter();seek("1")
+tap("More");tap("Table of contents");row_node("Neutral first")
+key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_CENTER")
+seek("2",tries=10);check_paint("blue")
+tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 2");tap("Close")
+focus_counter();key("KEYCODE_DPAD_UP");check_paint("red")
+tap("More");tap("Reading bookmarks");tap("Page 2");check_paint("blue")
+tap("More");tap("Find text")
+root=dump();edit=next(n for n in root.iter("node") if "EditText" in n.get("class",""))
+tapnode(edit);shell("input","text","RED");time.sleep(.4)
+root=dump();button=next((n for n in root.iter("node") if n.get("clickable")=="true" and n.get("text")=="Find text"),None)
+if button is None:
+ key("KEYCODE_BACK");root=dump();button=next(n for n in root.iter("node") if n.get("clickable")=="true" and n.get("text")=="Find text")
+tapnode(button);tap("Page 1");check_paint("red")
+print("FLUFFY_BOOKMARK_SEARCH_INFO_STYLE_PASS",flush=True)
 print("FLUFFY_EPUB_TOC_PASS",flush=True)
 key("KEYCODE_BACK");wait_activity("MainActivity")
 for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)

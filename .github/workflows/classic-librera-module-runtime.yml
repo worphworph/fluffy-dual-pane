@@ -132,15 +132,12 @@ jobs:
           print("ISOLATED_DEBUG_TIMERS toolbar=5000ms, shift=6000ms, blackout=30000ms; production source untouched")
           pan=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPanMotion.kt")
           q=pan.read_text()
-          for old,new in [("                withFrameNanos { }","                val frameNanos = withFrameNanos { it }"),("                    withFrameNanos {}","                    val frameNanos = withFrameNanos { it }")]:
-              assert q.count(old)==1,old
-              q=q.replace(old,new)
-          old="                publish(Offset(tapScroller.currX.toFloat(), tapScroller.currY.toFloat()))"
+          old="                withFrameNanos { }"
           assert q.count(old)==1
-          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", "FRAME $frameNanos ${tapScroller.currX} ${tapScroller.currY}")')
-          old="                    publish(actual.offset())"
+          q=q.replace(old,"                val frameNanos = withFrameNanos { it }")
+          old="                publish(visible.offset())"
           assert q.count(old)==1
-          q=q.replace(old,old+'\n                    android.util.Log.d("PanAcceptance", "HOLD_FRAME $frameNanos ${actual.x} ${actual.y}")')
+          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", (if(holdActive) "HOLD_FRAME " else "FRAME ") + "$frameNanos ${visible.x} ${visible.y}")')
           pan.write_text(q)
           # Test-only event producer: emulator console input did not emit an Android D-pad
           # event. Feed explicit repeat/down/up KeyEvents through the real activity dispatcher.
