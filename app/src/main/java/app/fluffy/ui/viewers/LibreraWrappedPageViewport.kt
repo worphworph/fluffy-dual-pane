@@ -32,14 +32,13 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun LibreraWrappedPageViewport(
     doc:LibreraDoc,info:LibreraPageWrapInfo,viewportW:Int,viewportH:Int,
-    darkMode:Boolean,colorMode:PdfColorMode,readerResumed:Boolean,scrollSpeedPercent:Int,
+    darkMode:Boolean,colorMode:PdfColorMode,readerResumed:Boolean,
     onBoundary:(Int)->Unit,onRenderFailed:()->Unit,
     onHandlers:(((Int,Boolean)->Unit)?,((Int)->Unit)?,(()->Unit)?)->Unit
 ){
     val density=LocalDensity.current
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
-    val currentSpeed by rememberUpdatedState(scrollSpeedPercent)
     val boundary by rememberUpdatedState(onBoundary)
     val renderFailed by rememberUpdatedState(onRenderFailed)
     val handlers by rememberUpdatedState(onHandlers)
@@ -57,7 +56,7 @@ internal fun LibreraWrappedPageViewport(
                     return@move
                 }
                 val step=LibreraPanBounds.step(viewportW,viewportH)
-                motion.move(Offset(0f,midpoint-from),0,-direction*step,LibreraPanBounds(0,midpoint),repeated,currentSpeed){offset->
+                motion.move(Offset(0f,midpoint-from),0,-direction*step,LibreraPanBounds(0,midpoint),repeated){offset->
                     val target=(midpoint-offset.y).coerceIn(0f,maxScroll.toFloat())
                     state.scrollBy(target-absolute())
                 }

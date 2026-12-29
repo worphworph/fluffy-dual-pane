@@ -2,10 +2,10 @@
 import pathlib
 p=pathlib.Path(__file__).parent/"src/main/assets";p.mkdir(parents=True,exist_ok=True)
 objects=[b"<< /Type /Catalog /Pages 2 0 R >>",b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
- b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>",
- b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>",b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+ b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] /Contents 5 0 R >>",
+ b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 600] /Contents 6 0 R >>"]
 for color in (b"1 0 0",b"0 0 1"):
- stream=color+b" rg 350 350 100 100 re f 0 0 0 rg BT /F1 12 Tf 50 50 Td (NEUTRAL SCROLL SPEED TEST) Tj ET"
+ stream=color+b" rg 350 350 100 100 re f"
  objects.append(b"<< /Length "+str(len(stream)).encode()+b" >>\nstream\n"+stream+b"\nendstream")
 pdf=b"%PDF-1.4\n";off=[0]
 for i,o in enumerate(objects,1):

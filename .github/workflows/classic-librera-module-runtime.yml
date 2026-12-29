@@ -57,7 +57,7 @@ jobs:
           mkdir -p librera-engine/src/main/jniLibs
           cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
           python3 test-fixtures/classic-librera-module-runtime/prepare_graphics.py
-          python3 test-fixtures/classic-librera-module-runtime/prepare_pan.py
+          python3 test-fixtures/classic-librera-module-runtime/fetch_philips.py
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'
         with:
@@ -109,9 +109,9 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm density 320
       # Exact product 4f96c4bd native build, all unit tests and Kotlin compilation passed
       # in 52591578971. This final retry is runtime validation, same product blobs/cache.
-      - name: Scroll speed pure unit regression
-        run: ./gradlew --build-cache :app:testDebugUnitTest -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native" --tests app.fluffy.ui.viewers.LibreraPanTargetTest
-      - name: Instrument actual held movement speed in isolated test checkout
+      # The exact native build, pure route regression and external file/content URI
+      # ON/OFF acceptance passed run 52628429535. Only PAGE behavior remains.
+      - name: Instrument only PAGE acceptance in isolated test checkout
         run: |
           python3 - <<'PY'
           import pathlib
@@ -119,18 +119,14 @@ jobs:
           s=p.read_text()
           old="    override fun dispatchKeyEvent(event: KeyEvent): Boolean =\n        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)"
           new="""    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-              if(event.keyCode==KeyEvent.KEYCODE_F9) {
+              if(event.keyCode==KeyEvent.KEYCODE_F8) {
                   if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
                       val down=android.os.SystemClock.uptimeMillis()
-                      val h=android.os.Handler(android.os.Looper.getMainLooper())
-                      fun send(action:Int,repeat:Int){
-                          dispatchKeyEvent(KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_DPAD_DOWN,repeat,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD))
+                      fun center(action:Int){
+                          dispatchKeyEvent(KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_DPAD_CENTER,0,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD))
                       }
-                      send(KeyEvent.ACTION_DOWN,0)
-                      var delay=300L
-                      var repeat=1
-                      while(delay<650){val r=repeat++;h.postDelayed({send(KeyEvent.ACTION_DOWN,r)},delay);delay+=75}
-                      h.postDelayed({send(KeyEvent.ACTION_UP,0)},650L)
+                      center(KeyEvent.ACTION_DOWN)
+                      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({center(KeyEvent.ACTION_UP)},650L)
                   }
                   return true
               }
@@ -138,24 +134,43 @@ jobs:
           }"""
           assert s.count(old)==1
           p.write_text(s.replace(old,new))
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPanMotion.kt")
+          p=pathlib.Path("librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java")
           s=p.read_text()
-          old="        holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,holdCurve.durationMs)"
+          old="if(!LibreraPdfReflow.hasText(original))return false;"
+          new='if(!LibreraPdfReflow.hasText(original)){android.util.Log.d("PageWrapAcceptance","REASON no_text");return false;}'
           assert s.count(old)==1
-          s=s.replace(old,old+'\n        android.util.Log.d("PanAcceptance","HOLD_START clock=${android.view.animation.AnimationUtils.currentAnimationTimeMillis()} fromY=${from.y} distance=$distance step=$step duration=${holdCurve.durationMs} speed=$pressedSpeedPercent")')
-          old="                withFrameNanos { }"
+          s=s.replace(old,new)
+          old="if(html.isEmpty()||html.length()>LIMIT)return false;"
+          new='if(html.isEmpty()||html.length()>LIMIT){android.util.Log.d("PageWrapAcceptance","REASON native_graphics_geometry_or_limit");return false;}'
           assert s.count(old)==1
-          s=s.replace(old,"                val frameNanos=withFrameNanos { it }\n                val animationMs=android.view.animation.AnimationUtils.currentAnimationTimeMillis()")
-          old="                publish(visible.offset())"
+          s=s.replace(old,new)
+          old="if(!comparable(original).equals(comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString())))return false;"
+          new='String baselineComparable=comparable(original);String outputComparable=comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString());android.util.Log.d("PageWrapAcceptance","TEXT_MATCH="+baselineComparable.equals(outputComparable)+" nativeLength="+baselineComparable.length()+" exportLength="+outputComparable.length()+" images="+images.size()+" ledger="+html.contains(LEDGER_BEGIN));if(!baselineComparable.equals(outputComparable))return false;'
           assert s.count(old)==1
-          s=s.replace(old,old+'\n                android.util.Log.d("PanAcceptance",(if(holdActive) "HOLD_FRAME " else "FRAME ")+"$frameNanos ${visible.x} ${visible.y} CLOCK $animationMs")')
-          p.write_text(s)
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraWrappedPageViewport.kt")
+          s=s.replace(old,new)
+          old="        int ledgerStart;"
+          new='        int ledgerStart;android.util.Log.d("PageWrapAcceptance","GRAPHIC_LEDGER present="+html.contains(LEDGER_BEGIN));'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraDoc.kt")
           s=p.read_text()
-          old="                    state.scrollBy(target-absolute())"
+          old="            // Whole-book PDF conversion is no longer used in this mode."
+          new='            android.util.Log.d("PageWrapAcceptance","START sourcePage=$page")\n'+old
           assert s.count(old)==1
-          p.write_text(s.replace(old,old+'\n                    android.util.Log.d("PanAcceptance","PAGE_SPEED_POSITION ${android.view.animation.AnimationUtils.currentAnimationTimeMillis()} ${absolute()}")'))
-          print("SPEED_TEST_KEY_AND_FRAME_LOGS_ONLY")
+          s=s.replace(old,new)
+          old="                    closePageWrapLocked();return@synchronized null"
+          new='                    android.util.Log.d("PageWrapAcceptance","REJECT sourcePage=$page conversion")\n'+old
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          old="                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())"
+          new='                android.util.Log.d("PageWrapAcceptance","READY sourcePage=$page slices=${secondary.pageCount()}")\n'+old
+          assert s.count(old)==1
+          s=s.replace(old,new)
+          old="            catch(e:Exception){closePageWrapLocked();null}"
+          new='            catch(e:Exception){android.util.Log.d("PageWrapAcceptance","REJECT sourcePage=$page "+e.javaClass.simpleName);closePageWrapLocked();null}'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          print("ISOLATED_PAGE_ONLY_DIAGNOSTICS")
           PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
@@ -167,4 +182,4 @@ jobs:
           python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
       - name: Final neutral diagnostic
         if: always()
-        run: timeout 10 adb -s emulator-5554 logcat -d -s PanAcceptance:D AndroidRuntime:E || true
+        run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I PageWrapAcceptance:D MuPDF:I AndroidRuntime:E || true

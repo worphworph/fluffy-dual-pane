@@ -23,8 +23,6 @@ internal class LibreraReflowPreferences(context:Context) {
         fontSize=prefs.getInt("font_size",24),
         preferredSize=prefs.getInt("preferred_size",24)
     ).normalized()
-    fun loadScrollSpeed()=LibreraScrollSpeed.normalize(prefs.getInt("scroll_speed_percent",LibreraScrollSpeed.DEFAULT))
-    fun saveScrollSpeed(value:Int){prefs.edit().putInt("scroll_speed_percent",LibreraScrollSpeed.normalize(value)).apply()}
     /** Persist only explicit, successful layout changes; unsupported files never call this. */
     fun save(value:LibreraReflowPreference) {
         val p=value.normalized()

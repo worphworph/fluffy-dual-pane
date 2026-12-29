@@ -80,7 +80,7 @@ internal class LibreraPanMotion(context: Context, private val scope: CoroutineSc
     private var holdActive = false
     private var pressedBounds = LibreraPanBounds(0,0)
     // Same held velocity as Dual19, but one uninterrupted linear path to the real edge.
-    private var pressedSpeedPercent=LibreraScrollSpeed.DEFAULT
+    private val stepDurationMs=120
 
     private fun startHeld(from:LibreraPanPoint):Boolean {
         val direction=pressed?:return false
@@ -91,7 +91,7 @@ internal class LibreraPanMotion(context: Context, private val scope: CoroutineSc
         val distance=maxOf(abs(target.x-from.x),abs(target.y-from.y))
         if(distance==0)return false
         val step=maxOf(abs(direction.x),abs(direction.y)).coerceAtLeast(1)
-        holdCurve=LibreraHoldCurve.create(distance,step,LibreraScrollSpeed.stepDurationMs(pressedSpeedPercent))
+        holdCurve=LibreraHoldCurve.create(distance,step,stepDurationMs)
         holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,holdCurve.durationMs)
         holdActive=true
         pending=null
@@ -99,7 +99,7 @@ internal class LibreraPanMotion(context: Context, private val scope: CoroutineSc
     }
 
     fun move(currentOffset: Offset, dx:Int, dy:Int, bounds:LibreraPanBounds,
-             repeated:Boolean=false,speedPercent:Int=LibreraScrollSpeed.DEFAULT,publish:suspend(Offset)->Unit) {
+             repeated:Boolean=false,publish:suspend(Offset)->Unit) {
         val current=LibreraPanPoint.from(currentOffset)
         val direction=LibreraPanPoint(dx,dy)
         if(repeated) {
@@ -107,12 +107,12 @@ internal class LibreraPanMotion(context: Context, private val scope: CoroutineSc
             // A same-direction repeat must never restart, stretch or interrupt motion.
             if(pressed==direction)return
             stop()
-            pressed=direction;pressedBounds=bounds;pressedSpeedPercent=LibreraScrollSpeed.normalize(speedPercent)
+            pressed=direction;pressedBounds=bounds
             if(startHeld(current))runFrames(publish)
             return
         }
         if(holdActive)stop()
-        pressed=direction;pressedBounds=bounds;pressedSpeedPercent=LibreraScrollSpeed.normalize(speedPercent)
+        pressed=direction;pressedBounds=bounds
         val target=LibreraPanTarget.next(current,if(tapScroller.isFinished)null else pending,dx,dy,bounds)
         if(target==current){stop();return}
         pending=target

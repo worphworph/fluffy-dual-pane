@@ -516,5 +516,4 @@
     <string name="librera_reflow_mode_page">Current source page</string>
     <string name="librera_page_wrap_description">Wrap only the current source page and scroll it vertically. Original numbering, bookmarks and table of contents stay unchanged.</string>
     <string name="librera_page_wrap_fallback">Original layout: this page cannot be wrapped without losing content.</string>
-    <string name="librera_scroll_speed">Scroll speed</string>
 </resources>
