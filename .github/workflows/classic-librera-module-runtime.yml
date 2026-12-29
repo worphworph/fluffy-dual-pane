@@ -26,6 +26,8 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
+      - name: Validate all neutral test harness Python syntax
+        run: python3 -m py_compile test-fixtures/classic-librera-module-runtime/*.py
       - name: Compile check isolated engine harness and actual Fluffy UI before native work
         run: |
           ./gradlew -p test-fixtures/classic-librera-module-runtime :compileDebugJavaWithJavac

@@ -6,7 +6,7 @@ ADB=["adb","-s","emulator-5554"]
 FIX=pathlib.Path(__file__).parent/"src/main/assets"
 def call(*args,timeout=20):
  try:return subprocess.check_output(ADB+list(args),timeout=timeout,stderr=subprocess.STDOUT)
- except subprocess.CalledProcessError as e:raise RuntimeError(f"ADB {args} failed: {e.output.decode(errors=\"replace\")}") from e
+ except subprocess.CalledProcessError as e:raise RuntimeError(f"ADB {args} failed: {e.output.decode(errors='replace')}") from e
 def shell(*args,timeout=20):return call("shell",*args,timeout=timeout).decode(errors="replace")
 def key(k):shell("input","keyevent",k);time.sleep(.4)
 def dump():
