@@ -115,6 +115,7 @@ def capture_one_pan():
  import tempfile
  with tempfile.TemporaryDirectory() as tmp:
   remote="/sdcard/fluffy-neutral-pan-motion.mp4";local=pathlib.Path(tmp)/"motion.mp4"
+  shell("logcat","-c")
   process=subprocess.Popen(ADB+["shell","screenrecord","--size","960x540","--bit-rate","6000000","--time-limit","5",remote],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
   try:
    time.sleep(1.1);before=marker()
@@ -123,17 +124,24 @@ def capture_one_pan():
    _,err=process.communicate(timeout=12)
    if process.returncode:raise RuntimeError("screenrecord failed "+err.decode(errors="replace"))
    call("pull",remote,str(local),timeout=25)
-   raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(local),"-vf","scale=480:270","-f","rawvideo","-pix_fmt","rgb24","-"],timeout=30)
-   size=480*270*3;points=[]
+   raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(local),"-vf","scale=960:540","-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgb24","-"],timeout=30)
+   size=960*540*3;points=[]
    for off in range(0,len(raw)-size+1,size):
-    q=red_centroid(raw[off:off+size],480,270,3,2)
+    q=red_centroid(raw[off:off+size],960,540,3,1)
     if q:points.append(q[1])
    if len(points)<10:raise RuntimeError("Too few motion frames: "+str(len(points)))
    low=min(points);high=max(points);span=high-low
    distinct=len(set(round(x,1) for x in points if low+1<x<high-1))
    maxjump=max(abs(a-b) for a,b in zip(points,points[1:]))
    print("FLUFFY_PAN_FRAMES",len(points),"span",round(span,2),"intermediate",distinct,"maxJump",round(maxjump,2),flush=True)
-   assert span>4 and distinct>=3 and maxjump<span*.8,("non-smooth pan",span,distinct,maxjump)
+   logs=shell("logcat","-d","-s","PanAcceptance:D")
+   positions=[int(y) for _,_,y in re.findall(r"FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+   actualspan=max(positions)-min(positions) if positions else 0
+   actualdistinct=len(set(y for y in positions if min(positions)<y<max(positions))) if positions else 0
+   actualmax=max((abs(a-b) for a,b in zip(positions,positions[1:])),default=0)
+   print("FLUFFY_PAN_CLOCK",len(positions),actualspan,actualdistinct,actualmax,flush=True)
+   assert span>8 and distinct>=2 and maxjump<span*.8,("screen movement not smooth",span,distinct,maxjump)
+   assert actualspan>20 and actualdistinct>=3 and actualmax<actualspan*.8,("controller frame progress insufficient",positions)
    return before,after
   finally:
    if process.poll() is None:process.terminate()
@@ -330,7 +338,10 @@ assert ys==sorted(ys),("overflow order",ys)
 print("FLUFFY_MENU_ORDER_PASS",ordered,flush=True)
 key("KEYCODE_BACK")
 key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClose")
-pan_regression()
+failures=[]
+try:pan_regression()
+except Exception as e:
+ print("PAN_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("pan:"+str(e));key("KEYCODE_BACK");wait_activity("MainActivity")
 open_file("librera-neutral.epub","LibreraViewerActivity")
 seek("/ 2",tries=15)
 tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")
@@ -341,11 +352,18 @@ key("KEYCODE_BACK");wait_activity("MainActivity")
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)
-oled_regression()
+try:oled_regression()
+except Exception as e:
+ print("OLED_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("OLED:"+str(e))
+ for _ in range(4):
+  if "MainActivity" in foreground():break
+  key("KEYCODE_BACK")
+ wait_activity("MainActivity")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_OFF_PASS",flush=True)
 open_file("librera-neutral.pdf","PdfViewerActivity")
 check_paint("red")
+assert not failures, failures
 print("FLUFFY_UI_ALL_PASS",flush=True)
