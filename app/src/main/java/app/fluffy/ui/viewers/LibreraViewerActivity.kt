@@ -543,8 +543,8 @@ private fun FullscreenLibreraViewer(
                                         when (ev.key) {
                                             Key.Plus, Key.NumPadAdd, Key.Equals -> { adjustZoom(0.1f); true }
                                             Key.Minus, Key.NumPadSubtract -> { adjustZoom(-0.1f); true }
-                                            Key.DirectionUp -> { if(activeSourceWrap)wrappedMove?.invoke(-1,native.repeatCount>0) else if (zoomMode) panUp?.invoke(native.repeatCount>0) else stepPage(-1); true }
-                                            Key.DirectionDown -> { if(activeSourceWrap)wrappedMove?.invoke(1,native.repeatCount>0) else if (zoomMode) panDown?.invoke(native.repeatCount>0) else stepPage(1); true }
+                                            Key.DirectionUp -> { if(activeSourceWrap)wrappedMove?.invoke(-1,native.repeatCount>0) else if(reflowMode==LibreraReflowMode.PAGE&&wrapStatusPage!=pagerState.currentPage) Unit else if (zoomMode) panUp?.invoke(native.repeatCount>0) else stepPage(-1); true }
+                                            Key.DirectionDown -> { if(activeSourceWrap)wrappedMove?.invoke(1,native.repeatCount>0) else if(reflowMode==LibreraReflowMode.PAGE&&wrapStatusPage!=pagerState.currentPage) Unit else if (zoomMode) panDown?.invoke(native.repeatCount>0) else stepPage(1); true }
                                             Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(native.repeatCount>0); true } else false
                                             Key.DirectionRight -> if (zoomMode) { panRight?.invoke(native.repeatCount>0); true } else false
                                             else -> false
@@ -655,6 +655,7 @@ private fun FullscreenLibreraViewer(
                     LaunchedEffect(doc,page,reflowMode,textSize,vw,vh,isCurrentSourcePage){
                         if(reflowMode!=LibreraReflowMode.PAGE||!isCurrentSourcePage)return@LaunchedEffect
                         pageWrapDone=false;pageWrapInfo=null
+                        zoomMode=false;zoomTarget=1f
                         wrapStatusPage=-1;wrapStatusAvailable=false
                         val dw=with(density){vw.toDp().value.roundToInt()}
                         val dh=with(density){vh.toDp().value.roundToInt()}
