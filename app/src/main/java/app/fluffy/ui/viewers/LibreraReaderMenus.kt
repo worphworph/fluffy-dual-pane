@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +125,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
     var selectedBrightness by remember(brightness){mutableFloatStateOf(brightness)}
     var selectedShift by remember(shift){mutableFloatStateOf(shift)}
     val first=remember{FocusRequester()}
+    val second=remember{FocusRequester()}
     LaunchedEffect(Unit){runCatching{first.requestFocus()}}
     FluffyDialog(
         onDismissRequest=onDismiss,title=stringResource(R.string.librera_oled_settings),
@@ -132,10 +134,10 @@ private class LibreraBookmarkStore(context:Context,id:String){
     ){
         Text(stringResource(R.string.setting_librera_oled_brightness),style=MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
-        SliderSettingContent(selectedBrightness,30f,100f,5f,sliderModifier=Modifier.focusRequester(first)){selectedBrightness=it}
+        SliderSettingContent(selectedBrightness,30f,100f,5f,sliderModifier=Modifier.focusRequester(first).focusProperties{down=second}){selectedBrightness=it}
         Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.setting_librera_oled_shift),style=MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(8.dp))
-        SliderSettingContent(selectedShift,1f,8f,1f){selectedShift=it}
+        SliderSettingContent(selectedShift,1f,8f,1f,sliderModifier=Modifier.focusRequester(second).focusProperties{up=first}){selectedShift=it}
     }
 }
