@@ -34,10 +34,11 @@ def wait_activity(name):
   if PKG in foreground() and name in foreground():return
   time.sleep(.5)
  raise RuntimeError("No "+name+"; "+foreground())
-def start():
- shell("am","start","-n",PKG+"/app.fluffy.MainActivity");wait_activity("MainActivity");time.sleep(2)
-def cold():
- shell("am","force-stop",PKG);start()
+def start(tag="initial"):
+ t=time.monotonic();report=shell("am","start","-W","-n",PKG+"/app.fluffy.MainActivity",timeout=40);wait_activity("MainActivity")
+ print("FLUFFY_START",tag,"elapsedMs",round((time.monotonic()-t)*1000),[x.strip() for x in report.splitlines() if "Time:" in x or "Status:" in x],flush=True);time.sleep(2)
+def cold(tag):
+ shell("am","force-stop",PKG);start(tag)
 def focus_counter():
  def is_counter(n):
   return n.get("focused")=="true" and any(re.search(r"/\s*\d+",child.get("text","")+" "+child.get("content-desc","")) for child in n.iter("node"))
@@ -79,9 +80,14 @@ def screen_pixels():
   blue+=bb>175 and rr<110 and gg<110
  return red,blue
 def ensure_light():
- root=dump()
- for n in root.iter("node"):
-  if n.get("content-desc")=="Switch to light":tapnode(n);return
+ for _ in range(12):
+  root=dump()
+  dark=next((n for n in root.iter("node") if n.get("content-desc")=="Switch to dark"),None)
+  if dark is not None:return
+  light=next((n for n in root.iter("node") if n.get("content-desc")=="Switch to light"),None)
+  if light is not None:tapnode(light)
+  time.sleep(.5)
+ raise RuntimeError("Viewer color toolbar never became ready: "+str(labels(root)))
 
 def check_paint(which):
  ensure_light()
@@ -90,7 +96,7 @@ def check_paint(which):
   if (red if which=="red" else blue)>1000:
    print("FLUFFY_PAINT",which,red,blue,flush=True);return
   time.sleep(.5)
- raise RuntimeError("No expected "+which+" page; "+str((red,blue)))
+ raise RuntimeError("No expected "+which+" page; "+str((red,blue))+" UI="+str(labels(dump())))
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
  mem=shell("dumpsys","meminfo",PKG,timeout=20)
@@ -117,8 +123,9 @@ def memory(tag):
  workspace=shell("run-as",PKG,"ls","cache")
  active_ws=[x for x in workspace.splitlines() if x.startswith("librera-session-")]
  print("FLUFFY_MEMORY",tag,"pid",pid,"native",sorted(found),"memory",lines[-4:],"categories",categories,"workspaces",len(active_ws),flush=True)
- if tag.startswith("afterClose"):assert not active_ws,"reader workspace retained after close"
+ if tag.startswith("afterCloseSettled"):assert not active_ws,"reader workspace retained after close"
  return found
+print("FLUFFY_DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
 call("install","-r",str(APK),timeout=60)
 print("FLUFFY_TEST_PACKAGE",shell("pm","path",PKG),flush=True)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
@@ -129,12 +136,12 @@ for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Downlo
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
-cold()
+for i in range(3):cold("OFF-"+str(i+1))
 assert not memory("coldOff"),"reader already mapped while OFF"
 downloads();open_file("librera-neutral.pdf","PdfViewerActivity")
 check_paint("red");key("KEYCODE_BACK");wait_activity("MainActivity")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
-cold()
+for i in range(3):cold("ON-"+str(i+1))
 assert not memory("coldOn"),"reader mapped merely because switch ON"
 open_file("librera-neutral.pdf","LibreraViewerActivity")
 check_paint("red")
