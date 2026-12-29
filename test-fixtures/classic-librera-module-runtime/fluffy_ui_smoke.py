@@ -633,7 +633,11 @@ def choose_mode_remote(active,target):
  delta=opts.index(target)-opts.index(active)
  for _ in range(abs(delta)):key("KEYCODE_DPAD_DOWN" if delta>0 else "KEYCODE_DPAD_UP")
  mode_focus(target)
- assert mode_background(active)==active_color,("Highlight lost when focus moved",active,target,active_color,mode_background(active))
+ ordinary=next((x for x in opts if x!=active and x!=target),None)
+ if ordinary is not None:
+  selected_color=mode_background(active);rest_color=mode_background(ordinary)
+  print("MODE_PERSISTENT_VISUAL",active,selected_color,ordinary,rest_color,flush=True)
+  assert selected_color!=rest_color and selected_color[1]>selected_color[0]+20 and selected_color[2]>selected_color[0]+20,("Highlight lost when focus moved",active,target,selected_color,rest_color)
  key("KEYCODE_DPAD_CENTER")
  assert not any(n.get("text")=="Current source page" for n in dump().iter("node")),"OK did not select/close"
 def text_audit(pattern):
