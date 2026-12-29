@@ -1,0 +1,22 @@
+name: Native reader only preflight
+on:
+  push:
+    branches: [test-native-reader-only-preflight]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - run: python3 app/src/test/python/native_reader_only_test.py -v
+      - run: ./gradlew --build-cache test -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
