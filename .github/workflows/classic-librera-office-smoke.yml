@@ -1,0 +1,102 @@
+name: Classic Librera actual office converter smoke
+on:
+  push:
+    branches: [test-classic-librera-office]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Expose Android SDK tools
+        run: |
+          SDK="$ANDROID_HOME"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+      - name: Copy actual pinned upstream converter source and neutral test fixtures
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraSource"
+          test "$(git -C "$RUNNER_TEMP/LibreraSource" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
+          SOURCE="$RUNNER_TEMP/LibreraSource/app/src/main/java/com/foobnix"
+          mkdir -p test-fixtures/classic-librera-office/src/main/java/com/foobnix/ext test-fixtures/classic-librera-office/src/main/assets
+          cp -a "$SOURCE/ext/office" test-fixtures/classic-librera-office/src/main/java/com/foobnix/ext/
+          cp "$SOURCE/ext/XmlParser.java" test-fixtures/classic-librera-office/src/main/java/com/foobnix/ext/
+          cp "$SOURCE/sys/LoadingCancel.java" test-fixtures/classic-librera-office/src/main/java/com/foobnix/sys/
+          cp "$RUNNER_TEMP/LibreraSource/app/src/test/resources/office"/test.{doc,docx,odt,rtf} test-fixtures/classic-librera-office/src/main/assets/
+      - name: Start ephemeral Android emulator (bounded and diagnostic)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/librera-office-emulator.log"
+          trap 'echo "::error::Emulator setup failed"; test ! -f "$LOG" || tail -100 "$LOG"; timeout 5 adb devices -l || true' ERR
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          IMAGE='system-images;android-35;google_apis;x86_64'
+          sdkmanager --list_installed
+          timeout 300 sdkmanager --install "$IMAGE" emulator platform-tools
+          # Official QEMU package requires PulseAudio client runtime even with -no-audio.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          # QEMU's bundled libraries are resolved by the emulator launcher, not raw ldd.
+          ldconfig -p | grep 'libpulse.so.0'
+          emulator -version
+          emulator -accel-check
+          # Both tools must use the exact same AVD registry and config path.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/librera-office-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          unset ANDROID_SDK_HOME
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
+          avdmanager list device -c
+          avdmanager create avd --force --name librera-office-neutral --package "$IMAGE" --abi x86_64 --device pixel_6 --path "$ANDROID_AVD_HOME/librera-office-neutral.avd" </dev/null
+          test -f "$ANDROID_AVD_HOME/librera-office-neutral.ini"
+          test -f "$ANDROID_AVD_HOME/librera-office-neutral.avd/config.ini"
+          grep -E '^(abi.type|image.sysdir.1|hw.cpu.arch)=' "$ANDROID_AVD_HOME/librera-office-neutral.avd/config.ini"
+          emulator -list-avds | grep -x librera-office-neutral
+          timeout 10 adb start-server
+          nohup emulator -avd librera-office-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 </dev/null > "$LOG" 2>&1 &
+          EPID=$!
+          for i in $(seq 1 100); do
+            kill -0 "$EPID" || { echo "Emulator process stopped"; cat "$LOG"; exit 1; }
+            if [[ "$(timeout 4 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then break; fi
+            if [[ "$i" == 100 ]]; then tail -100 "$LOG"; exit 1; fi
+            sleep 2
+          done
+          timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
+          timeout 10 adb -s emulator-5554 shell wm size 1920x1080
+          timeout 10 adb -s emulator-5554 shell wm density 320
+      - name: Compile isolated test harness only
+        run: ./gradlew -p test-fixtures/classic-librera-office :assembleDebug
+      - name: Test conversion and EPUB structural validity from actual Librera office source
+        run: |
+          set -euo pipefail
+          apk="$(find test-fixtures/classic-librera-office/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          timeout 40 adb -s emulator-5554 install "$apk"
+          timeout 15 adb -s emulator-5554 shell am start -n test.librera.office/.MainActivity
+          for i in $(seq 1 40); do
+            timeout 10 adb -s emulator-5554 logcat -d -s OfficeSmoke:I > "$RUNNER_TEMP/office-smoke.log"
+            if grep -q SMOKE_FAIL "$RUNNER_TEMP/office-smoke.log"; then cat "$RUNNER_TEMP/office-smoke.log"; exit 1; fi
+            if grep -Fq "OFFICE_ALL_PASS" "$RUNNER_TEMP/office-smoke.log"; then cat "$RUNNER_TEMP/office-smoke.log"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/office-smoke.log"
+          exit 1
+      - name: Final neutral diagnostic
+        if: always()
+        run: timeout 10 adb -s emulator-5554 logcat -d -s OfficeSmoke:I AndroidRuntime:E || true
