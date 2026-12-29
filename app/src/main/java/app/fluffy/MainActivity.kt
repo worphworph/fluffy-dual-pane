@@ -154,6 +154,14 @@ import org.koin.compose.viewmodel.koinViewModel
 import java.io.File
 import java.util.UUID
 
+// Bundle the three Quick Access handoff inputs to keep the composable renderer
+// below the compiler's changed-mask arity boundary.
+private data class QuickCrossBinding(
+    val cross: (QuickPaneCross) -> Unit = {},
+    val incoming: QuickPaneCross? = null,
+    val consume: () -> Unit = {}
+)
+
 class MainActivity : AppCompatActivity() {
 
     // Picker mode (GET_CONTENT / OPEN_DOCUMENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT)
@@ -494,8 +502,8 @@ class MainActivity : AppCompatActivity() {
                                     val leftBarEnd = remember { FocusRequester() }
                                     val rightBarStart = remember { FocusRequester() }
                                     val rightBarEnd = remember { FocusRequester() }
-                                    val renderPane: @Composable (FileBrowserViewModel, FileBrowserState, Uri?, Boolean, PaneRole, FocusRequester?, (QuickPaneCross) -> Unit, QuickPaneCross?, () -> Unit, () -> Unit) -> Unit =
-                                        { paneVM, paneState, targetDir, panelActive, paneRole, contentFocus, crossQuick, incomingQuick, consumeQuick, switchPane ->
+                                    val renderPane: @Composable (FileBrowserViewModel, FileBrowserState, Uri?, Boolean, PaneRole, FocusRequester?, QuickCrossBinding, () -> Unit) -> Unit =
+                                        { paneVM, paneState, targetDir, panelActive, paneRole, contentFocus, quickCross, switchPane ->
                                     DisposableEffect(paneVM, paneState.currentLocation, paneState.canAccessFileSystem) {
                                         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                                             when (event) {
@@ -515,9 +523,9 @@ class MainActivity : AppCompatActivity() {
                                         backEnabled = panelActive,
                                         paneRole = paneRole,
                                         onSwitchPane = switchPane,
-                                        onQuickCross = crossQuick,
-                                        incomingQuickCross = incomingQuick,
-                                        onQuickCrossConsumed = consumeQuick,
+                                        onQuickCross = quickCross.cross,
+                                        incomingQuickCross = quickCross.incoming,
+                                        onQuickCrossConsumed = quickCross.consume,
                                         paneContentFocus = contentFocus,
                                         onExitApp = if (!isPickerMode && !isTreePickMode && !isCreateDocumentMode) ({ finish() }) else null,
                                         toolbarSessionOpen = toolbarSessionOpen,
@@ -923,8 +931,8 @@ class MainActivity : AppCompatActivity() {
                                                                 .focusGroup()
                                                         ) {
                                                             renderPane(filesVM, browserState, getCurrentDirUri(rightState), !activeRight, PaneRole.SOURCE, leftContentFocus,
-                                                                { request -> if (rightState.currentLocation is BrowseLocation.QuickAccess) rightQuickCross = request else focusRight() },
-                                                                leftQuickCross, { leftQuickCross = null }) { focusRight() }
+                                                                QuickCrossBinding({ request -> if (rightState.currentLocation is BrowseLocation.QuickAccess) rightQuickCross = request else focusRight() },
+                                                                    leftQuickCross, { leftQuickCross = null })) { focusRight() }
                                                         }
                                                     }
                                                     key("right-pane") {
@@ -938,20 +946,20 @@ class MainActivity : AppCompatActivity() {
                                                                 .focusGroup()
                                                         ) {
                                                             renderPane(otherVM, rightState, getCurrentDirUri(browserState), activeRight, PaneRole.TARGET, rightContentFocus,
-                                                                { request -> if (browserState.currentLocation is BrowseLocation.QuickAccess) leftQuickCross = request else focusLeft() },
-                                                                rightQuickCross, { rightQuickCross = null }) { focusLeft() }
+                                                                QuickCrossBinding({ request -> if (browserState.currentLocation is BrowseLocation.QuickAccess) leftQuickCross = request else focusLeft() },
+                                                                    rightQuickCross, { rightQuickCross = null })) { focusLeft() }
                                                         }
                                                     }
                                                 }
                                             } else {
-                                                Box(Modifier.weight(1f).fillMaxWidth()) { renderPane(filesVM, browserState, null, true, PaneRole.SINGLE, null, {}, null, {}) {} }
+                                                Box(Modifier.weight(1f).fillMaxWidth()) { renderPane(filesVM, browserState, null, true, PaneRole.SINGLE, null, QuickCrossBinding()) {} }
                                             }
                                         }
                                     } else {
                                         // External or in-app document pickers retain the original one-pane flow.
                                         val pickerVM = if (folderPicker) activeBrowser() else filesVM
                                         val pickerState = if (pickerVM === otherVM && rightState != null) rightState else browserState
-                                        renderPane(pickerVM, pickerState, null, true, PaneRole.SINGLE, null, {}, null, {}) {}
+                                        renderPane(pickerVM, pickerState, null, true, PaneRole.SINGLE, null, QuickCrossBinding()) {}
                                     }
                                 }
 
