@@ -572,15 +572,13 @@ print("FLUFFY_TEST_PACKAGE",shell("pm","path",PKG),flush=True)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
-call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
-call("push",str(FIX/"neutral-pan.pdf"),"/sdcard/Download/librera-neutral-pan.pdf")
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
 cold("ON")
 downloads()
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
+for fname in ("neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
 failures=[]
 def focused_title(title):
  root=dump()
@@ -606,77 +604,84 @@ def open_reader_menu(label):
   key("KEYCODE_DPAD_DOWN")
  assert focused_title(label),("Cannot focus menu "+label,labels(dump()))
  key("KEYCODE_DPAD_CENTER")
-try:
- open_file("librera-neutral.epub","LibreraViewerActivity")
- seek("/ 2",tries=15);ensure_light()
- open_reader_menu("Table of contents");row_node("Neutral first")
- assert focused_title("Neutral first"),("Initial actual D-pad TOC focus missing",labels(dump()))
- first=region_for(focused_node("Neutral first"))
- firstScreen=rgba_screen()
- key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral second"),"TOC second row not focused"
- key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral nested subsection with a deliberately long wrapped title for accessible remote selection and detailed reading navigation across the source chapter, preserving every word even when the text extends onto several distinct lines"),"TOC nested row not focused"
- nested=region_for(focused_node("Neutral nested subsection with a deliberately long wrapped title for accessible remote selection and detailed reading navigation across the source chapter, preserving every word even when the text extends onto several distinct lines"))
- w,h,pixels=rgba_screen()
- x0,y0,x1,y1=nested
- green=0
- for y in range(max(0,y0),min(h,y1),2):
-  for x in range(max(0,x0),min(w,x1),2):
-   i=(y*w+x)*4;r,g,b=pixels[i:i+3];green+=g>r+30 and b>r+12
- assert green>30,("TOC green focus/label not visible",green,nested)
- assert nested[3]-nested[1]>first[3]-first[1],("Long TOC title did not wrap",first,nested)
- def green_edge(rect,screen):
-  w,h,data=screen;x0,y0,x1,y1=rect;n=0
-  for y in (y0+1,y0+2,y1-2,y1-1):
-   if 0<=y<h:
-    for x in range(max(0,x0+8),min(w,x1-8),2):
-     i=(y*w+x)*4;r,g,b=data[i:i+3];n+=g>r+30 and b>r+12
-  return n
- border=green_edge(nested,(w,h,pixels))
- logs=shell("logcat","-d","-s","TocAcceptance:D")
- rows={name:(int(depth),float(x)) for name,depth,x in re.findall(r"TOC_TEXT (Neutral first|Neutral second|Neutral nested subsection) depth=(\d+) x=([0-9.]+)",logs)}
- firstDepth,firstX=rows["Neutral first"];secondDepth,secondX=rows["Neutral second"];childDepth,childX=rows["Neutral nested subsection"]
- print("TOC_ACTUAL_LABEL_LAYOUT",rows,"border",border,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
- assert border>20 and firstDepth==secondDepth and childDepth==firstDepth+1 and abs(firstX-secondX)<2 and abs((childX-firstX)-24)<2,rows
- assert first[3]-first[1]<96,("TOC row not more compact",first)
- assert not any(re.fullmatch(r"Page \d+",n.get("text","")) for n in dump().iter("node")),"TOC still repeats Page label"
- key("KEYCODE_DPAD_DOWN");assert focused_title("Close"),"Close not reachable from last TOC row"
- key("KEYCODE_DPAD_CENTER");focus_counter();seek("1")
- open_reader_menu("Table of contents");row_node("Neutral first")
- key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_CENTER")
- seek("2",tries=10);check_paint("blue")
- tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 2");tap("Close")
- focus_counter();key("KEYCODE_DPAD_UP");check_paint("red")
- tap("More");tap("Reading bookmarks");tap("Page 2");check_paint("blue")
- tap("More");tap("Find text")
- root=dump();edit=next(n for n in root.iter("node") if "EditText" in n.get("class",""))
- tapnode(edit);shell("input","text","RED");time.sleep(.4)
- root=dump();button=next((n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node"))),None)
- if button is None:
-  key("KEYCODE_BACK");root=dump();button=next(n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node")))
- tapnode(button);tap("Page 1");check_paint("red")
- print("FLUFFY_BOOKMARK_SEARCH_INFO_STYLE_PASS",flush=True)
- print("FLUFFY_EPUB_TOC_PASS",flush=True)
-except Exception as e:
- print("TOC_DIALOG_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("toc:"+str(e))
+def mode_active(label):
+ root=dump()
+ return any(n.get("selected")=="true" and any(label in c.get("text","") for c in n.iter("node")) for n in root.iter("node"))
+def mode_background(label):
+ rect=region_for(row_node(label));w,h,data=rgba_screen()
+ x0,y0,x1,y1=rect
+ x=x1-max(10,(x1-x0)//12);y=(y0+y1)//2
+ pixels=[tuple(data[(yy*w+xx)*4:(yy*w+xx)*4+3]) for yy in range(y-3,y+4) for xx in range(x-3,x+4)]
+ return max(set(pixels),key=pixels.count)
+def mode_focus(label):
  for _ in range(4):
-  if "MainActivity" in foreground():break
-  key("KEYCODE_BACK")
- wait_activity("MainActivity")
-
-if "MainActivity" not in foreground():key("KEYCODE_BACK");wait_activity("MainActivity")
-try:pan_regression()
-except Exception as e:
- print("PAN_ONSET_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("pan:"+str(e))
- for _ in range(4):
-  if "MainActivity" in foreground():break
-  key("KEYCODE_BACK")
- wait_activity("MainActivity")
-try:per_page_regression()
-except Exception as e:
- print("SOURCE_PAGE_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("page:"+str(e))
- for _ in range(4):
-  if "MainActivity" in foreground():break
-  key("KEYCODE_BACK")
- wait_activity("MainActivity")
-assert not failures,failures
-print("FLUFFY_DUAL21_TARGETED_ACCEPTANCE_PASS",flush=True)
+  if focused_title(label):return
+  time.sleep(.3)
+ raise AssertionError(("Active mode focus",label,labels(dump())))
+def assert_dialog(active):
+ root=dump()
+ assert not any(n.get("text") in ("✓","Apply") for n in root.iter("node"))
+ mode_focus(active)
+ inactive="Off" if active!="Off" else "Whole document"
+ color=mode_background(active);other=mode_background(inactive)
+ assert color!=other,("No distinct selected mode background",active,color,other)
+ print("MODE_ACTIVE_VISUAL",active,color,other,"selected_semantics",mode_active(active),flush=True)
+ return color
+def choose_mode_remote(active,target):
+ opts=["Off","Whole document","Current source page"]
+ open_reader_menu("Reflow text");active_color=assert_dialog(active)
+ delta=opts.index(target)-opts.index(active)
+ for _ in range(abs(delta)):key("KEYCODE_DPAD_DOWN" if delta>0 else "KEYCODE_DPAD_UP")
+ mode_focus(target)
+ assert mode_background(active)==active_color,("Highlight lost when focus moved",active,target,active_color,mode_background(active))
+ key("KEYCODE_DPAD_CENTER")
+ assert not any(n.get("text")=="Current source page" for n in dump().iter("node")),"OK did not select/close"
+def text_audit(pattern):
+ for _ in range(10):
+  s=shell("logcat","-d","-s","PageWrapAcceptance:D")
+  if re.search(pattern,s):return s
+  time.sleep(.5)
+ raise AssertionError(("Missing native text audit",pattern,s[-2200:]))
+# A real PDF has a line-ending hyphen and original raster marker.
+pdfsha=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
+open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");ensure_light();seek("100%")
+assert page_count()==1;check_paint("red")
+shell("logcat","-c")
+choose_mode_remote("Off","Current source page")
+seek("133%",tries=20);check_paint("red")
+assert page_count()==1 and page_number()==1
+assert len(cached_page_files())==1
+s=text_audit(r"WRAP_TEXT_AUDIT css=false hyphens=[1-9]\d*")
+assert re.search(r"HYPHEN_MARKERS [1-9]\d*",s),("Fixture did not exercise actual line-end hyphen",s)
+assert "TEXT_MATCH=true" in s
+print("PDF_PAGE_HYPHEN_CSS_PASS",flush=True)
+before=source_region_hash();focus_counter();key("KEYCODE_DPAD_DOWN");time.sleep(.8)
+assert page_number()==1 and source_region_hash()!=before
+# Direct D-pad mode switching without checkmarks/Apply, and active remains highlighted.
+choose_mode_remote("Current source page","Whole document")
+seek("133%",tries=20);check_paint("red")
+assert page_count()>1
+text_audit(r"WHOLE_TEXT_AUDIT css=false")
+print("PDF_WHOLE_CSS_AND_REMOTE_MODE_PASS",flush=True)
+choose_mode_remote("Whole document","Current source page")
+seek("133%",tries=20);assert page_count()==1;check_paint("red")
+key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
+assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==pdfsha
+assert len(cached_page_files())==0
+# PAGE persists; mixed vectors remain original, never silently discarded.
+open_file("librera-neutral.pdf","LibreraViewerActivity");ensure_light();seek("100%",tries=15)
+assert page_count()==2;check_paint("red");assert len(cached_page_files())==0
+focus_counter();key("KEYCODE_DPAD_DOWN");check_paint("blue")
+key("KEYCODE_BACK");wait_activity("MainActivity")
+open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light();seek("100%")
+check_paint("red");assert len(cached_page_files())==0
+tap("More");time.sleep(1);assert not any(n.get("text")=="Reflow text" for n in dump().iter("node"))
+key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
+# The unsupported pages neither clear global PAGE nor alter original source.
+open_file("librera-neutral-page.epub","LibreraViewerActivity");seek("133%",tries=20);ensure_light()
+assert page_count()>2;check_paint("red");assert len(cached_page_files())==1
+choose_mode_remote("Current source page","Off");seek("100%",tries=15)
+key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
+assert len(cached_page_files())==0
+print("DUAL21_REFLOW_PERSISTENT_FOCUS_FALLBACK_PASS",flush=True)
+print("DUAL21_REMAINING_ACCEPTANCE_PASS",flush=True)

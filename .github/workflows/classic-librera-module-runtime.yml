@@ -58,7 +58,6 @@ jobs:
           cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
           python3 test-fixtures/classic-librera-module-runtime/prepare_formats.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
-          python3 test-fixtures/classic-librera-module-runtime/prepare_pan.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_reflow.py
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -111,20 +110,11 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm density 320
       # Exact product 4f96c4bd native build, all unit tests and Kotlin compilation passed
       # in 52591578971. This final retry is runtime validation, same product blobs/cache.
-      - name: Exact reader unit regression before instrumentation
-        run: ./gradlew --build-cache :app:testDebugUnitTest -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native" --tests app.fluffy.ui.viewers.LibreraPanTargetTest
-      - name: Instrument focused reader acceptance in isolated debug test checkout
+      # Exact product unit and debug compilation already passed run 52610348224.
+      - name: Instrument remaining PDF conversion fidelity only
         run: |
           python3 - <<'PY'
           import pathlib
-          # Test-only event producer: emulator console input did not emit an Android D-pad
-          # event. Feed explicit repeat/down/up KeyEvents through the real activity dispatcher.
-          v=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraViewerActivity.kt")
-          body=v.read_text()
-          old="    override fun dispatchKeyEvent(event: KeyEvent): Boolean =\n        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)"
-          new="    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\n        // Isolated emulator test injection only; no code in product branch.\n        if(event.keyCode==KeyEvent.KEYCODE_F12 || event.keyCode==KeyEvent.KEYCODE_F10 || event.keyCode==KeyEvent.KEYCODE_F9) {\n            if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {\n                val h=android.os.Handler(android.os.Looper.getMainLooper())\n                fun runKey(key:Int,at:Long,hold:Long) {\n                    h.postDelayed({\n                        val down=android.os.SystemClock.uptimeMillis()\n                        fun send(action:Int,repeat:Int) {\n                            val ev=KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,key,repeat,0,\n                                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD)\n                            android.util.Log.d(\"PanAcceptance\",\"INJECT ${ev.keyCode} ${ev.action} ${ev.repeatCount}\")\n                            dispatchKeyEvent(ev)\n                        }\n                        send(KeyEvent.ACTION_DOWN,0)\n                        var n=1\n                        var delay=300L\n                        while(delay<hold){\n                            val i=n++\n                            h.postDelayed({send(KeyEvent.ACTION_DOWN,i)},delay)\n                            delay+=75L\n                        }\n                        h.postDelayed({send(KeyEvent.ACTION_UP,0)},hold)\n                    },at)\n                }\n                if(event.keyCode==KeyEvent.KEYCODE_F12)runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,2500L)\n                else if(event.keyCode==KeyEvent.KEYCODE_F9)runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,850L)\n                else runKey(KeyEvent.KEYCODE_DPAD_UP,0L,2500L)\n            }\n            return true\n        }\n        return if(oledKeyHandler?.invoke(event)==true) true else super.dispatchKeyEvent(event)\n    }"
-          assert body.count(old)==1
-          v.write_text(body.replace(old,new))
           # Test-only bounded diagnostics (no book content, names or paths).
           for path,replacements in [["librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java",[["if(!LibreraPdfReflow.hasText(original))return false;","if(!LibreraPdfReflow.hasText(original)){android.util.Log.d(\"PageWrapAcceptance\",\"NO_SELECTABLE_TEXT\");return false;}"],["if(html.isEmpty()||html.length()>LIMIT)return false;","if(html.isEmpty()||html.length()>LIMIT){android.util.Log.d(\"PageWrapAcceptance\",\"STRICT_UNSUPPORTED_OR_LIMIT\");return false;}"],["if(!comparable(original).equals(comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString())))return false;","String baselineComparable=comparable(original);String outputComparable=comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString());android.util.Log.d(\"PageWrapAcceptance\",\"TEXT_MATCH=\"+baselineComparable.equals(outputComparable)+\" nativeLength=\"+baselineComparable.length()+\" exportLength=\"+outputComparable.length()+\" images=\"+images.size());if(!baselineComparable.equals(outputComparable))return false;"]]],["app/src/main/java/app/fluffy/ui/viewers/LibreraDoc.kt",[["                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())","                android.util.Log.d(\"PageWrapAcceptance\",\"READY sourcePage=$page slices=${secondary.pageCount()}\")\n                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())"],["            catch(e:Exception){closePageWrapLocked();null}","            catch(e:Exception){android.util.Log.d(\"PageWrapAcceptance\",\"FALLBACK \"+e.javaClass.simpleName);closePageWrapLocked();null}"]]],["librera-engine/src/main/java/app/fluffy/librera/engine/MuPdfSession.java",[["                if(secondary)pageSecondary=session;else primary=session;","                if(secondary){pageSecondary=session;android.util.Log.d(\"PageWrapAcceptance\",\"SECONDARY_OPEN\");}else primary=session;"],["                if(this==primary)primary=null;if(this==pageSecondary)pageSecondary=null;","                if(this==primary)primary=null;if(this==pageSecondary){pageSecondary=null;android.util.Log.d(\"PageWrapAcceptance\",\"SECONDARY_CLOSE\");}"]]]]:
               p=pathlib.Path(path)
@@ -133,31 +123,6 @@ jobs:
                   assert s.count(old)==1,old
                   s=s.replace(old,new)
               p.write_text(s)
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraWrappedPageViewport.kt")
-          s=p.read_text()
-          old="},{direction->motion.release(0,-direction)},{motion.stop()})"
-          new="},{direction->motion.release(0,-direction);android.util.Log.d(\"PageWrapAcceptance\",\"RELEASE dir=$direction slice=${state.firstVisibleItemIndex} offset=${state.firstVisibleItemScrollOffset} absolute=${absolute()} max=$maxScroll forward=${state.canScrollForward} backward=${state.canScrollBackward}\")},{motion.stop()})"
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraReaderMenus.kt")
-          s=p.read_text()
-          s=s.replace("import androidx.compose.ui.Modifier", "import androidx.compose.ui.Modifier\nimport androidx.compose.ui.layout.onGloballyPositioned\nimport androidx.compose.ui.layout.positionInWindow")
-          old="Text(title,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,"
-          new="Text(title,modifier=Modifier.weight(1f).onGloballyPositioned { coords -> val neutralLabel=if(title.startsWith(\"Neutral nested subsection\")) \"Neutral nested subsection\" else title; if(neutralLabel in listOf(\"Neutral first\",\"Neutral second\",\"Neutral nested subsection\")) android.util.Log.d(\"TocAcceptance\",\"TOC_TEXT $neutralLabel depth=$depth x=${coords.positionInWindow().x}\") },style=MaterialTheme.typography.bodyMedium,"
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPanMotion.kt")
-          s=p.read_text()
-          old="        holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,holdCurve.durationMs)"
-          assert s.count(old)==1
-          s=s.replace(old,old+'\n        android.util.Log.d("PanAcceptance","HOLD_START clock=${android.view.animation.AnimationUtils.currentAnimationTimeMillis()} fromY=${from.y} distance=$distance step=$step duration=${holdCurve.durationMs}")')
-          old="                withFrameNanos { }"
-          assert s.count(old)==1
-          s=s.replace(old,"                val frameNanos=withFrameNanos { it }\n                val animationMs=android.view.animation.AnimationUtils.currentAnimationTimeMillis()")
-          old="                publish(visible.offset())"
-          assert s.count(old)==1
-          s=s.replace(old,old+'\n                android.util.Log.d("PanAcceptance",(if(holdActive) "HOLD_FRAME " else "FRAME ")+"$frameNanos ${visible.x} ${visible.y} CLOCK $animationMs")')
-          p.write_text(s)
           p=pathlib.Path("librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java")
           s=p.read_text()
           old="String html=LibreraPdfReflow.normalizePage(source.strictPageHtml(page));"
@@ -174,7 +139,7 @@ jobs:
           new=old+'''\n                    if(enabled){val inspection=(0 until next.pageCount()).joinToString("\\n"){next.text(it)};android.util.Log.d("PageWrapAcceptance","WHOLE_TEXT_AUDIT css=${inspection.contains("max-width")||inspection.contains("height:auto")}")}'''
           assert s.count(old)==1
           p.write_text(s.replace(old,new))
-          print("ISOLATED_DEBUG_TOC_AND_PAGE_BOUNDARY_DIAGNOSTICS; production source untouched")
+          print("ISOLATED_DEBUG_PDF_FIDELITY_DIAGNOSTICS; production source untouched")
           PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
