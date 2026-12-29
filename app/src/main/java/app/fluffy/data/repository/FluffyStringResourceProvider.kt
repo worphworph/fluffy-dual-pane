@@ -27,6 +27,8 @@ private val settingsResources: Map<String, Int> = mapOf(
     FluffySettingsKeys.SETTING_ENABLE_TRASH to R.string.setting_enable_trash,
     FluffySettingsKeys.SETTING_EXTRACT_INTO_SUBFOLDER to R.string.setting_extract_into_subfolder,
     FluffySettingsKeys.SETTING_OLED_BLACK to R.string.setting_oled_black,
+    FluffySettingsKeys.SETTING_CLASSIC_LIBRERA to R.string.setting_classic_librera,
+    FluffySettingsKeys.SETTING_CLASSIC_LIBRERA_DESCRIPTION to R.string.setting_classic_librera_desc,
     FluffySettingsKeys.SETTING_PREFER_BUILTIN_VIEWERS to R.string.setting_prefer_builtin_viewers,
     FluffySettingsKeys.SETTING_PREFER_CR_MIME to R.string.setting_prefer_cr_mime,
     FluffySettingsKeys.SETTING_REMOTE_DOWNLOAD to R.string.setting_remote_download,

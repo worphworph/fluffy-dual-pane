@@ -1,0 +1,95 @@
+package app.fluffy.ui.viewers
+
+import android.content.Context
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import app.fluffy.R
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+
+internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH }
+@Composable internal fun LibreraMenuItem(icon:ImageVector,label:Int,close:()->Unit,enabled:Boolean=true,action:()->Unit){
+    DropdownMenuItem(text={Text(stringResource(label))},leadingIcon={Icon(icon,null)},enabled=enabled,onClick={close();action()})
+}
+@Composable internal fun LibreraPasswordDialog(onConfirm:(String)->Unit,onDismiss:()->Unit){
+    var text by remember{mutableStateOf("")}
+    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.librera_password))},text={OutlinedTextField(text,{text=it},singleLine=true,visualTransformation=PasswordVisualTransformation())},confirmButton={Button(onClick={onConfirm(text)}){Text(stringResource(R.string.ok))}},dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
+}
+internal data class LibreraBookmark(val page:Int,val hint:String)
+private class LibreraBookmarkStore(context:Context,id:String){
+    private val prefs=context.getSharedPreferences("librera_reading_bookmarks",Context.MODE_PRIVATE)
+    private val key=MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+    fun list():List<LibreraBookmark> = runCatching{
+        val a=JSONArray(prefs.getString(key,"[]")?:"[]")
+        (0 until a.length()).mapNotNull{ i->a.optJSONObject(i)?.let{LibreraBookmark(it.optInt("page",-1),it.optString("hint"))}?.takeIf{it.page>=0} }
+    }.getOrDefault(emptyList())
+    fun save(list:List<LibreraBookmark>){val a=JSONArray();list.forEach{a.put(JSONObject().put("page",it.page).put("hint",it.hint))};prefs.edit().putString(key,a.toString()).apply()}
+}
+@Composable internal fun LibreraBookmarkDialog(documentId:String,doc:LibreraDoc,page:Int,onPage:(Int)->Unit,onDismiss:()->Unit){
+    val context=LocalContext.current;val scope=rememberCoroutineScope()
+    val store=remember(documentId){LibreraBookmarkStore(context,documentId)}
+    var entries by remember(store){mutableStateOf(store.list())}
+    val first=remember{FocusRequester()};var busy by remember{mutableStateOf(false)}
+    LaunchedEffect(Unit){runCatching{first.requestFocus()}}
+    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.reader_bookmarks))},text={
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Button(modifier=Modifier.fillMaxWidth().focusRequester(first),enabled=!busy&&entries.none{it.page==page},onClick={
+                scope.launch{busy=true;try{val hint=runCatching{doc.bookmarkHint(page)}.getOrDefault("");entries=(entries+LibreraBookmark(page,hint)).sortedBy{it.page};store.save(entries)}finally{busy=false}}
+            }){Text(stringResource(R.string.reader_bookmark_add))}
+            if(entries.isEmpty())Text(stringResource(R.string.reader_bookmarks_empty))
+            LazyColumn(Modifier.heightIn(max=280.dp)){items(entries,key={it.page}){entry->
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    TextButton(modifier=Modifier.weight(1f),onClick={scope.launch{val p=doc.resolveBookmark(entry.page,entry.hint);onDismiss();onPage(p)}}){Text(stringResource(R.string.reader_bookmark_page,entry.page+1))}
+                    IconButton(onClick={entries=entries.filterNot{it.page==entry.page};store.save(entries)}){Icon(Icons.Filled.Delete,stringResource(R.string.reader_bookmark_remove))}
+                }
+            }}
+        }
+    },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+}
+@Composable internal fun LibreraOutlineDialog(doc:LibreraDoc,onPage:(Int)->Unit,onDismiss:()->Unit){
+    var rows by remember{mutableStateOf<List<LibreraOutlineRow>?>(null)}
+    LaunchedEffect(doc){rows=runCatching{doc.outline()}.getOrDefault(emptyList())}
+    val first=remember{FocusRequester()};LaunchedEffect(rows){if(!rows.isNullOrEmpty())runCatching{first.requestFocus()}}
+    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.pdf_outline))},text={
+        when{
+            rows==null->CircularProgressIndicator()
+            rows!!.isEmpty()->Text(stringResource(R.string.pdf_outline_empty))
+            else->LazyColumn(Modifier.heightIn(max=360.dp)){items(rows!!.withIndex().toList(),key={it.index}){(i,row)->
+                var focused by remember{mutableStateOf(false)}
+                Surface(onClick={onDismiss();onPage(row.page)},color=if(focused)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    modifier=(if(i==0)Modifier.focusRequester(first) else Modifier).fillMaxWidth().then(Modifier.onFocusChanged{focused=it.isFocused})){
+                    Text(row.title,Modifier.padding(start=(8+row.depth.coerceAtMost(10)*10).dp,top=8.dp,bottom=8.dp,end=8.dp),color=if(focused)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+                }
+            }}
+        }
+    },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+}
+@Composable internal fun LibreraSearchDialog(doc:LibreraDoc,onPage:(Int)->Unit,onDismiss:()->Unit){
+    var query by remember{mutableStateOf("")};var rows by remember{mutableStateOf<List<Int>?>(null)};var searching by remember{mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.pdf_find))},text={
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(query,{query=it},singleLine=true,modifier=Modifier.fillMaxWidth())
+            Button(enabled=query.isNotBlank()&&!searching,onClick={scope.launch{searching=true;rows=null;try{rows=runCatching{doc.search(query)}.getOrDefault(emptyList())}finally{searching=false}}}){Text(stringResource(R.string.pdf_find))}
+            if(searching)CircularProgressIndicator()
+            rows?.let{r->if(r.isEmpty())Text(stringResource(R.string.pdf_find_empty))else LazyColumn(Modifier.heightIn(max=320.dp)){items(r){page->TextButton(onClick={onDismiss();onPage(page)},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.reader_bookmark_page,page+1))}}}}
+        }
+    },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+}

@@ -7,7 +7,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,6 +26,10 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
+      - name: Compile check isolated engine harness and actual Fluffy UI before native work
+        run: |
+          ./gradlew -p test-fixtures/classic-librera-module-runtime :compileDebugJavaWithJavac
+          ./gradlew --build-cache :app:compileDebugKotlin :app:compileDebugUnitTestKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false
       - name: Build pinned native Librera codecs and original test inputs
         run: |
           set -euo pipefail
@@ -110,6 +114,15 @@ jobs:
           done
           cat "$RUNNER_TEMP/module-smoke.log"
           exit 1
+      - name: Run full Fluffy regression tests before test-only APK assembly
+        run: ./gradlew --build-cache test -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      - name: Assemble only debug test candidate and exercise actual manager path
+        run: |
+          set -euo pipefail
+          ./gradlew --build-cache :app:assembleDebug -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
       - name: Final neutral diagnostic
         if: always()
         run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true

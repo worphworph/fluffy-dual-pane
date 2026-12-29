@@ -485,4 +485,17 @@
     <string name="shortcut_icon_sd">SD card</string>
     <string name="quick_change_background">Background color</string>
     <string name="quick_reset_appearance">Reset appearance</string>
+    <string name="setting_classic_librera">Classic Librera reader</string>
+    <string name="setting_classic_librera_desc">Use the optional Librera engine for PDF, ebooks, comics and office documents. Existing text editor and other viewers stay unchanged.</string>
+    <string name="librera_open_failed">Could not open this document in Librera.</string>
+    <string name="librera_password">Document password</string>
+    <string name="reader_bookmarks">Reading bookmarks</string>
+    <string name="reader_bookmark_add">Add current position</string>
+    <string name="reader_bookmarks_empty">No bookmarks in this document.</string>
+    <string name="reader_bookmark_page">Page %1$d</string>
+    <string name="reader_bookmark_remove">Remove bookmark</string>
+    <string name="pdf_find">Find text</string>
+    <string name="pdf_find_empty">No matching pages</string>
+    <string name="pdf_outline">Table of contents</string>
+    <string name="pdf_outline_empty">No table of contents</string>
 </resources>

@@ -250,6 +250,15 @@ data class AppSettings(
     val preferBuiltInViewers: Boolean = false,
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_CLASSIC_LIBRERA,
+        descriptionKey = FluffySettingsKeys.SETTING_CLASSIC_LIBRERA_DESCRIPTION,
+        category = General::class,
+        type = Toggle::class,
+        key = "enable_classic_librera"
+    )
+    val enableClassicLibrera: Boolean = false,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES,
         descriptionKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES_DESCRIPTION,
         category = System::class,

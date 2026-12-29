@@ -1,0 +1,142 @@
+"""Test only the real Fluffy UI entrypoint on an ephemeral emulator, never a user device."""
+import pathlib,re,struct,subprocess,sys,time,xml.etree.ElementTree as ET,zipfile
+APK=pathlib.Path(sys.argv[1])
+PKG="com.worphworph.fluffy.dualpane"
+ADB=["adb","-s","emulator-5554"]
+FIX=pathlib.Path(__file__).parent/"src/main/assets"
+def call(*args,timeout=20):
+ return subprocess.check_output(ADB+list(args),timeout=timeout,stderr=subprocess.STDOUT)
+def shell(*args,timeout=20):return call("shell",*args,timeout=timeout).decode(errors="replace")
+def key(k):shell("input","keyevent",k);time.sleep(.4)
+def dump():
+ shell("uiautomator","dump","/sdcard/librera-test-window.xml",timeout=15)
+ return ET.fromstring(call("exec-out","cat","/sdcard/librera-test-window.xml"))
+def labels(root):
+ return [(n.get("text") or n.get("content-desc"),n.get("bounds"),n.get("focused")) for n in root.iter("node") if n.get("text") or n.get("content-desc")]
+def seek(label, tries=10, scroll=False):
+ for i in range(tries):
+  root=dump()
+  for n in root.iter("node"):
+   if label in (n.get("text"),n.get("content-desc")):return n
+  if scroll:shell("input","swipe","960","850","960","300","280")
+  time.sleep(.5)
+ raise RuntimeError("Missing UI label "+label+" observed="+str(labels(root)))
+def tapnode(n):
+ b=list(map(int,re.findall(r"\d+",n.get("bounds",""))));assert len(b)==4,n.attrib
+ shell("input","tap",str((b[0]+b[2])//2),str((b[1]+b[3])//2));time.sleep(.6)
+def tap(label,scroll=False):tapnode(seek(label,scroll=scroll))
+def foreground():
+ s=shell("dumpsys","activity","activities")
+ return "\n".join(x.strip() for x in s.splitlines() if "ResumedActivity" in x or "topResumedActivity" in x)
+def wait_activity(name):
+ for i in range(30):
+  if PKG in foreground() and name in foreground():return
+  time.sleep(.5)
+ raise RuntimeError("No "+name+"; "+foreground())
+def start():
+ shell("am","start","-n",PKG+"/.MainActivity");wait_activity("MainActivity");time.sleep(2)
+def cold():
+ shell("am","force-stop",PKG);start()
+def manager_settings():
+ # Settings icon is the real toolbar entrypoint; never change private preferences by shell.
+ tap("Settings");time.sleep(.4)
+def toggle(label):
+ tap(label,scroll=True);time.sleep(.5)
+def downloads():
+ try: tap("Downloads");return
+ except RuntimeError:pass
+ # If already inside a directory, return to Quick Access using its toolbar action.
+ for name in ("Open Quick Access","Home"):
+  try:tap(name);tap("Downloads");return
+  except RuntimeError:pass
+ root=dump()
+ if any(n.get("text","").startswith("librera-neutral") for n in root.iter("node")):return
+ raise RuntimeError("Downloads not accessible: "+str(labels(root)))
+def open_file(name, activity):
+ try: tap(name)
+ except RuntimeError:
+  downloads();tap(name)
+ wait_activity(activity)
+def screen_pixels():
+ raw=call("exec-out","screencap",timeout=10)
+ w,h,fmt=struct.unpack_from("<III",raw)
+ assert w>0 and h>0 and len(raw)>=w*h*4,(w,h,fmt,len(raw))
+ data=raw[-w*h*4:]
+ red=blue=0
+ for i in range(0,len(data),16):
+  rr,gg,bb=data[i],data[i+1],data[i+2]
+  red+=rr>175 and gg<110 and bb<110
+  blue+=bb>175 and rr<110 and gg<110
+ return red,blue
+def check_paint(which):
+ for i in range(20):
+  red,blue=screen_pixels()
+  if (red if which=="red" else blue)>1000:
+   print("FLUFFY_PAINT",which,red,blue,flush=True);return
+  time.sleep(.5)
+ raise RuntimeError("No expected "+which+" page; "+str((red,blue)))
+def memory(tag):
+ pid=shell("pidof",PKG).strip().split()[0]
+ mem=shell("dumpsys","meminfo",PKG,timeout=20)
+ lines=[l.strip() for l in mem.splitlines() if "TOTAL PSS:" in l or "TOTAL RSS:" in l or ("TOTAL" in l and "SWAP" not in l)]
+ maps=shell("run-as",PKG,"cat","/proc/"+pid+"/maps")
+ # Native mmap may use base.apk offset instead of .so pathname. Compare exact ZIP payload ranges.
+ ranges={}
+ with zipfile.ZipFile(APK) as z,open(APK,"rb") as f:
+  for item in z.infolist():
+   if re.search(r"lib/x86_64/lib(mupdf|archive|mobi|djvu|tiff)\.so$",item.filename):
+    f.seek(item.header_offset);header=f.read(30);name_len,extra_len=struct.unpack_from("<HH",header,26)
+    begin=item.header_offset+30+name_len+extra_len
+    ranges[item.filename.rsplit("/",1)[1]]=(begin,begin+item.file_size)
+ found=set()
+ for l in maps.splitlines():
+  for lib in ranges:
+   if lib in l:found.add(lib)
+  m=re.match(r"^([0-9a-f]+)-([0-9a-f]+)\s+\S+\s+([0-9a-f]+).*?(/\S+\.apk)$",l)
+  if m and "base.apk" in m.group(4):
+   foff=int(m.group(3),16);length=int(m.group(2),16)-int(m.group(1),16)
+   for lib,(lo,hi) in ranges.items():
+    if foff>=lo and foff<hi and foff+length>lo:found.add(lib)
+ print("FLUFFY_MEMORY",tag,"pid",pid,"native",sorted(found),"memory",lines[-4:],flush=True)
+ return found
+call("install","-r",str(APK),timeout=60)
+shell("appops","set",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
+shell("mkdir","-p","/sdcard/Download")
+call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
+call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
+start()
+# Fresh debug install means both optional settings begin false.
+manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
+cold()
+assert not memory("coldOff"),"reader already mapped while OFF"
+downloads();open_file("librera-neutral.pdf","PdfViewerActivity")
+check_paint("red");key("KEYCODE_BACK");wait_activity("MainActivity")
+manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
+cold()
+assert not memory("coldOn"),"reader mapped merely because switch ON"
+open_file("librera-neutral.pdf","LibreraViewerActivity")
+check_paint("red")
+assert "libmupdf.so" in memory("reading"),"expected MuPDF native mapping not observed"
+key("KEYCODE_DPAD_DOWN");check_paint("blue")
+# Native toolbar's short OK toggles calibrated zoom; Down then Up remain D-pad paths.
+key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER")
+tap("More")
+root=dump();ordered=["Reading bookmarks","Table of contents","Find text","Info","Keep colors","Share","Delete"]
+ys=[]
+for name in ordered:
+ n=next((n for n in root.iter("node") if n.get("text")==name),None)
+ if n is None:raise RuntimeError("Missing menu item "+name+" observed="+str(labels(root)))
+ ys.append(int(re.findall(r"\d+",n.get("bounds"))[1]))
+assert ys==sorted(ys),("overflow order",ys)
+print("FLUFFY_MENU_ORDER_PASS",ordered,flush=True)
+key("KEYCODE_BACK")
+key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClose")
+open_file("librera-neutral.epub","LibreraViewerActivity")
+seek("/ 2",tries=15)
+tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")
+print("FLUFFY_EPUB_TOC_PASS",flush=True)
+key("KEYCODE_BACK");wait_activity("MainActivity")
+manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
+open_file("librera-neutral.pdf","PdfViewerActivity")
+check_paint("red")
+print("FLUFFY_UI_ALL_PASS",flush=True)
