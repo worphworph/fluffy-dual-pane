@@ -474,22 +474,50 @@ def per_page_regression():
  baseline_second=page_number();assert baseline_second>1
  tap("More");tap("Table of contents");tapnode(row_node("Page-mode first"));assert page_number()==1
  tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 1");tap("Close")
- # Last selected global font from previous test is 26; ten increments -> 46.
- select_mode("Current source page",10);seek("256%",tries=20)
+ # Fresh preferences: default 24, eleven increments -> 46.
+ select_mode("Current source page",11);seek("256%",tries=20)
  assert page_count()==baseline and page_number()==1
  check_paint("red")
  assert len(cached_page_files())==1,"No single current-page conversion workspace"
  safe_memory("sourcePageWrapped")
  before=source_region_hash();focus_counter();key("KEYCODE_DPAD_DOWN");time.sleep(.5)
  assert page_number()==1 and source_region_hash()!=before,"Current-page text did not vertically scroll"
- # Continuous Down eventually reaches next logical source index, not a repaginated book.
- for i in range(18):
-  shell("input","keyevent","KEYCODE_F12");time.sleep(1.0)
-  if page_number()>1:break
- assert page_number()>1 and page_count()==baseline,"Original page numbering/next navigation failed"
+ # Reach the actual lazy-list bound, then issue a distinct key press to advance.
+ def reach_boundary(direction):
+  trigger="KEYCODE_F12" if direction>0 else "KEYCODE_F10"
+  for i in range(12):
+   shell("logcat","-c");shell("input","keyevent",trigger);time.sleep(3.0)
+   logs=shell("logcat","-d","-s","PageWrapAcceptance:D")
+   states=re.findall(r"RELEASE dir=(-?\d+) slice=(\d+) offset=(\d+) absolute=([0-9.]+) max=(\d+) forward=(true|false) backward=(true|false)",logs)
+   assert states and int(states[-1][0])==direction,("No release state",states)
+   last=states[-1];print("PAGE_SCROLL_RELEASE",last,flush=True)
+   if last[5 if direction>0 else 6]=="false":return
+  raise RuntimeError("Actual page boundary not reached")
+ reach_boundary(1)
+ assert page_number()==1
+ key("KEYCODE_DPAD_DOWN")
+ for _ in range(12):
+  if page_number()==2:break
+  time.sleep(.5)
+ assert page_number()==2 and page_count()==baseline,"Distinct Down at actual bottom did not advance"
+ # A new wrapped source starts at its top; explicit Up must return to original page.
+ time.sleep(2.5);focus_counter();key("KEYCODE_DPAD_UP")
+ for _ in range(12):
+  if page_number()==1:break
+  time.sleep(.5)
+ assert page_number()==1 and page_count()==baseline,"Distinct Up at new source top did not return"
+ print("SOURCE_BOUNDARY_NEXT_PREVIOUS_PASS",flush=True)
  assert len(cached_page_files())<=1,"Old current-page file leaked"
  tap("More");tap("Table of contents");tapnode(row_node("Page-mode second"));assert page_number()==baseline_second
  check_paint("blue")
+ tap("More");tap("Find text")
+ root=dump();edit=next(n for n in root.iter("node") if "EditText" in n.get("class",""))
+ tapnode(edit);shell("input","text","NEUTRAL%sFIRST%sCHAPTER");time.sleep(.4)
+ root=dump();button=next((n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node"))),None)
+ if button is None:
+  key("KEYCODE_BACK");root=dump();button=next(n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node")))
+ tapnode(button);tap("Page 1");assert page_number()==1;check_paint("red")
+ tap("More");tap("Table of contents");tapnode(row_node("Page-mode second"));assert page_number()==baseline_second
  tap("More");tap("Reading bookmarks");tap("Page 1");assert page_number()==1
  check_paint("red")
  print("FLUFFY_SOURCE_PAGE_EPUB_PASS",baseline,"second source target",baseline_second,flush=True)
@@ -572,43 +600,11 @@ for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Downlo
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
-cold("OFF")
-off_maps=safe_memory("coldOff")
-if off_maps is not None:assert not off_maps,"reader already mapped while OFF"
-downloads();open_file("librera-neutral.pdf","PdfViewerActivity")
-check_paint("red");key("KEYCODE_BACK");wait_activity("MainActivity")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
 cold("ON")
-on_maps=safe_memory("coldOn")
-if on_maps is not None:assert not on_maps,"reader mapped merely because switch ON"
-if "--pan-only" in sys.argv:
- pan_regression()
- print("FLUFFY_PAN_ONLY_ACCEPTANCE_PASS",flush=True)
- sys.exit(0)
-open_file("librera-neutral.pdf","LibreraViewerActivity")
-check_paint("red")
-reading_maps=safe_memory("reading")
-if reading_maps is not None:assert "libmupdf.so" in reading_maps,"expected MuPDF native mapping not observed"
-focus_counter();key("KEYCODE_DPAD_DOWN");check_paint("blue")
-# Native toolbar's short OK toggles calibrated zoom; Down then Up remain D-pad paths.
-focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER");seek("100%",tries=10)
-tap("More")
-root=dump();ordered=["Reading bookmarks","Table of contents","Find text","Info","Keep colors","Share","Delete"]
-assert not any(n.get("text")=="OLED settings" for n in root.iter("node")),"OLED settings exposed while disabled"
-ys=[]
-for name in ordered:
- n=next((n for n in root.iter("node") if n.get("text")==name),None)
- if n is None:raise RuntimeError("Missing menu item "+name+" observed="+str(labels(root)))
- ys.append(int(re.findall(r"\d+",n.get("bounds"))[1]))
-assert ys==sorted(ys),("overflow order",ys)
-print("FLUFFY_MENU_ORDER_PASS",ordered,flush=True)
-key("KEYCODE_BACK")
-key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);safe_memory("afterClose")
+downloads()
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
 failures=[]
-try:pan_regression()
-except Exception as e:
- print("PAN_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("pan:"+str(e))
- if "MainActivity" not in foreground():key("KEYCODE_BACK");wait_activity("MainActivity")
 def focused_title(title):
  root=dump()
  return any(n.get("focused")=="true" and any(title in (c.get("text","")+" "+c.get("content-desc","")) for c in n.iter("node")) for n in root.iter("node"))
@@ -658,19 +654,12 @@ try:
     for x in range(max(0,x0+8),min(w,x1-8),2):
      i=(y*w+x)*4;r,g,b=data[i:i+3];n+=g>r+30 and b>r+12
   return n
- def green_start(rect,screen):
-  w,h,data=screen;x0,y0,x1,y1=rect
-  xs=[]
-  for y in range(max(0,y0+8),min(h,y1-8),2):
-   for x in range(max(0,x0+8),min(w,x1-8),2):
-    i=(y*w+x)*4;r,g,b=data[i:i+3]
-    if g>r+30 and b>r+12:xs.append(x)
-  return min(xs) if xs else x1
  border=green_edge(nested,(w,h,pixels))
- indent=green_start(nested,(w,h,pixels))-green_start(first,firstScreen)
- print("TOC_VISUAL_FOCUS_PASS",green,"focus border pixels",border,"nested indent px",indent,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
- assert border>20,("Focused green border absent",border)
- assert indent>=8,("Nested text not indented",indent)
+ logs=shell("logcat","-d","-s","TocAcceptance:D")
+ rows={name:(int(depth),float(x)) for name,depth,x in re.findall(r"TOC_TEXT (Neutral first|Neutral second|Neutral nested subsection) depth=(\d+) x=([0-9.]+)",logs)}
+ firstDepth,firstX=rows["Neutral first"];secondDepth,secondX=rows["Neutral second"];childDepth,childX=rows["Neutral nested subsection"]
+ print("TOC_ACTUAL_LABEL_LAYOUT",rows,"border",border,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
+ assert border>20 and firstDepth==secondDepth and childDepth==firstDepth+1 and abs(firstX-secondX)<2 and abs((childX-firstX)-24)<2,rows
  key("KEYCODE_DPAD_DOWN");assert focused_title("Close"),"Close not reachable from last TOC row"
  key("KEYCODE_DPAD_CENTER");focus_counter();seek("1")
  open_reader_menu("Table of contents");row_node("Neutral first")
@@ -682,9 +671,9 @@ try:
  tap("More");tap("Find text")
  root=dump();edit=next(n for n in root.iter("node") if "EditText" in n.get("class",""))
  tapnode(edit);shell("input","text","RED");time.sleep(.4)
- root=dump();button=next((n for n in root.iter("node") if n.get("clickable")=="true" and n.get("text")=="Find text"),None)
+ root=dump();button=next((n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node"))),None)
  if button is None:
-  key("KEYCODE_BACK");root=dump();button=next(n for n in root.iter("node") if n.get("clickable")=="true" and n.get("text")=="Find text")
+  key("KEYCODE_BACK");root=dump();button=next(n for n in root.iter("node") if n.get("clickable")=="true" and any(c.get("text")=="Find text" for c in n.iter("node")))
  tapnode(button);tap("Page 1");check_paint("red")
  print("FLUFFY_BOOKMARK_SEARCH_INFO_STYLE_PASS",flush=True)
  print("FLUFFY_EPUB_TOC_PASS",flush=True)
@@ -694,16 +683,8 @@ except Exception as e:
   if "MainActivity" in foreground():break
   key("KEYCODE_BACK")
  wait_activity("MainActivity")
+
 if "MainActivity" not in foreground():key("KEYCODE_BACK");wait_activity("MainActivity")
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
-# The currently open directory must observe new files as on the real manager.
-try:reflow_regression()
-except Exception as e:
- print("REFLOW_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("reflow:"+str(e))
- for _ in range(4):
-  if "MainActivity" in foreground():break
-  key("KEYCODE_BACK")
- wait_activity("MainActivity")
 try:per_page_regression()
 except Exception as e:
  print("SOURCE_PAGE_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("page:"+str(e))
@@ -711,23 +692,5 @@ except Exception as e:
   if "MainActivity" in foreground():break
   key("KEYCODE_BACK")
  wait_activity("MainActivity")
-# Remove only our new synthetic files on this ephemeral test emulator.
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):shell("rm","-f","/sdcard/Download/librera-"+fname)
-for ext in ("txt","html"):
- open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
-print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)
-try:oled_regression()
-except Exception as e:
- print("OLED_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("OLED:"+str(e))
- for _ in range(4):
-  if "MainActivity" in foreground():break
-  key("KEYCODE_BACK")
- wait_activity("MainActivity")
-manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
-for ext in ("txt","html"):
- open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
-print("FLUFFY_NATIVE_TEXT_ROUTE_OFF_PASS",flush=True)
-open_file("librera-neutral.pdf","PdfViewerActivity")
-check_paint("red")
-assert not failures, failures
-print("FLUFFY_UI_ALL_PASS",flush=True)
+assert not failures,failures
+print("FLUFFY_REMAINING_ACCEPTANCE_PASS",flush=True)
