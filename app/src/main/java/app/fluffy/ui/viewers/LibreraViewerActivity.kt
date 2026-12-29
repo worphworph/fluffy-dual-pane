@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import app.fluffy.R
+import app.fluffy.ui.dialogs.SliderSettingDialog
 import app.fluffy.cache.CacheManager
 import app.fluffy.data.repository.AppSettings
 import app.fluffy.data.repository.SettingsRepository
@@ -156,6 +157,7 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
 
         setContent {
             val s = settings.settingsFlow.collectAsState(initial = null).value ?: return@setContent
+            val viewerScope = rememberCoroutineScope()
             val prefs = remember { getSharedPreferences("librera_color", Context.MODE_PRIVATE) }
             var readerColor by remember { mutableStateOf(runCatching { PdfColorMode.valueOf(prefs.getString("mode", s.pdfColorMode.name) ?: s.pdfColorMode.name) }.getOrDefault(s.pdfColorMode)) }
             AppTheme(settings = s) {
@@ -163,6 +165,7 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
                     readerColor = mode; prefs.edit().putString("mode",mode.name).apply()
                 }
                 FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange,
+                    onOledBrightnessChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledBrightness", value) } },
                     readerResumed = readerResumed, setOledKeyHandler = { oledKeyHandler = it }, onClose = { finish() })
             }
         }
@@ -222,6 +225,7 @@ private fun FullscreenLibreraViewer(
     io: SafIo,
     appSettings: AppSettings,
     onColorModeChange: (PdfColorMode) -> Unit,
+    onOledBrightnessChange: (Float) -> Unit,
     readerResumed: Boolean,
     setOledKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
@@ -494,6 +498,7 @@ private fun FullscreenLibreraViewer(
                                 LibreraMenuItem(Icons.Filled.Bookmark,R.string.reader_bookmarks,close) { readerMenu=LibreraMenu.BOOKMARKS }
                                 LibreraMenuItem(Icons.Filled.List,R.string.pdf_outline,close,doc?.canOutline==true) { readerMenu=LibreraMenu.OUTLINE }
                                 LibreraMenuItem(Icons.Filled.Search,R.string.pdf_find,close,doc?.canSearch==true) { readerMenu=LibreraMenu.SEARCH }
+                                if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
                             },
                             onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
                         )
@@ -736,6 +741,13 @@ private fun FullscreenLibreraViewer(
             LibreraMenu.BOOKMARKS -> LibreraBookmarkDialog(originalUri.toString(),current,pagerState.currentPage,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
             LibreraMenu.OUTLINE -> LibreraOutlineDialog(current,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
             LibreraMenu.SEARCH -> LibreraSearchDialog(current,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
+            LibreraMenu.OLED_BRIGHTNESS -> SliderSettingDialog(
+                title = stringResource(R.string.setting_librera_oled_brightness),
+                currentValue = appSettings.libreraOledBrightness,
+                min = 30f, max = 100f, step = 5f,
+                onDismiss = closeReaderMenu,
+                onValueSelected = { value -> onOledBrightnessChange(value); closeReaderMenu() }
+            )
             null -> Unit
         }
     }
