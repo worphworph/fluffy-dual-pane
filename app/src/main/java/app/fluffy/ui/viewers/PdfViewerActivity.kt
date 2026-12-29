@@ -95,6 +95,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import app.fluffy.io.SafIo
+import kotlinx.coroutines.flow.first
 import androidx.core.graphics.createBitmap
 import app.fluffy.R
 import app.fluffy.cache.CacheManager
@@ -121,6 +124,7 @@ class PdfViewerActivity : ComponentActivity(), KoinComponent {
     }
 
     private val settings: SettingsRepository by inject()
+    private val io: SafIo by inject()
     companion object {
         const val EXTRA_URI = "uri"
     }
@@ -135,6 +139,31 @@ class PdfViewerActivity : ComponentActivity(), KoinComponent {
         // Grant read (if caller didn’t set)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
+        // External PDF intents enter this exported Activity directly. Honor
+        // the same optional reader setting before opening the native renderer.
+        // Explicit internal native-viewer calls (EXTRA_URI) stay unchanged.
+        if(intent.action==Intent.ACTION_VIEW && intent.data==inputUri && !intent.hasExtra(EXTRA_URI)){
+            lifecycleScope.launch {
+                val enabled=settings.settingsFlow.first().enableClassicLibrera
+                if(enabled){
+                    val handedOff=try{
+                        val (name,mime)=withContext(Dispatchers.IO){
+                            val providerName=runCatching{io.queryDisplayName(inputUri)}.getOrNull()
+                            val resolvedMime=runCatching{contentResolver.getType(inputUri)}.getOrNull()
+                            val mime=if(intent.type.equals("application/pdf",ignoreCase=true))intent.type else resolvedMime ?: intent.type
+                            (providerName ?: inputUri.lastPathSegment) to mime
+                        }
+                        LibreraReaderRoute.openExternalPdf(this@PdfViewerActivity,inputUri,name,mime)
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){false}
+                    if(handedOff){finish();return@launch}
+                }
+                showNative(inputUri)
+            }
+        }else showNative(inputUri)
+    }
+
+    private fun showNative(inputUri:Uri){
         setContent {
             val s = settings.settingsFlow.collectAsState(initial = null).value ?: return@setContent
             val coroutineScope = rememberCoroutineScope()

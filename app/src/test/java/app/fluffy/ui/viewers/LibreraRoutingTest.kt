@@ -20,4 +20,11 @@ class LibreraRoutingTest {
         assertEquals(LibreraFormat.TEXT,LibreraFormat.ofName("a.txt"))
         assertEquals(LibreraFormat.HTML,LibreraFormat.ofName("b.html"))
     }
+    @Test fun externalPdfUsesDisplayNameOrDeclaredPdfMime(){
+        assertEquals("Guide.PDF",LibreraReaderRoute.externalPdfName("Guide.PDF",null))
+        assertEquals("opaque.pdf",LibreraReaderRoute.externalPdfName("opaque","application/pdf"))
+        assertEquals("document.pdf",LibreraReaderRoute.externalPdfName(null,"application/pdf"))
+        assertEquals(null,LibreraReaderRoute.externalPdfName("archive.zip","application/zip"))
+        assertEquals(null,LibreraReaderRoute.externalPdfName("opaque",null))
+    }
 }
