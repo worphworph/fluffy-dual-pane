@@ -1,7 +1,7 @@
 diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librera_1_28_5.c
 --- a/Builder/jni/libmupdf_librera_1_28_5.c
 +++ b/Builder/jni/libmupdf_librera_1_28_5.c
-@@ -2494,6 +2494,177 @@
+@@ -2494,6 +2494,190 @@
      }
  }
  
@@ -80,6 +80,19 @@ diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librer
 +    int owner[PAGE_WRAP_MAX_BLOCKS], active[PAGE_WRAP_MAX_BLOCKS], emitted[PAGE_WRAP_MAX_BLOCKS];
 +    int n = 0, seen = 0, has_background = 0;
 +    uint32_t background = 0xffffffffU;
++    /* Pure text/image pages already have a faithful, working upstream
++     * exporter. Do not infer graphic overlap from broad EPUB text bboxes. */
++    int needs_graphic_regions = 0;
++    for (fz_stext_block *b = text->first_block; b; b = b->next) {
++        if (b->type != FZ_STEXT_BLOCK_TEXT && b->type != FZ_STEXT_BLOCK_IMAGE) {
++            needs_graphic_regions = 1;
++            break;
++        }
++    }
++    if (!needs_graphic_regions) {
++        fz_print_stext_page_as_html_my(ctx, out, text, 0);
++        return 1;
++    }
 +    fz_rect page = text->mediabox;
 +    float pw = page.x1 - page.x0, ph = page.y1 - page.y0;
 +    if (!(pw > 0 && ph > 0 && pw < 100000 && ph < 100000)) return 0;
@@ -179,7 +192,7 @@ diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librer
  JNIEXPORT jbyteArray
  
    JNICALL
-@@ -2543,9 +2714,10 @@
+@@ -2543,9 +2727,10 @@
  
          fz_stext_options opts = { 0 };
  
@@ -191,7 +204,7 @@ diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librer
  
          text = fz_new_stext_page(ctx, fz_bound_page(ctx, page->page));
  
-@@ -2561,19 +2733,22 @@
+@@ -2561,19 +2746,22 @@
          buf = fz_new_buffer(ctx, 256);
          out = fz_new_output_with_buffer(ctx, buf);
  
