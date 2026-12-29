@@ -91,6 +91,8 @@ fun SliderSettingDialog(
 internal fun SliderSettingContent(
     sliderValue:Float, min:Float,max:Float,step:Float,
     sliderModifier:Modifier=Modifier,
+    compact:Boolean=false,
+    valueFormatter:((Float)->String)?=null,
     onValueChange:(Float)->Unit
 ) {
     Column {
@@ -104,21 +106,21 @@ internal fun SliderSettingContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(if(compact) 4.dp else 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = String.format(LocalLocale.current.platformLocale, "%.1f", sliderValue),
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = valueFormatter?.invoke(sliderValue) ?: String.format(LocalLocale.current.platformLocale, "%.1f", sliderValue),
+                        style = if(compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(if(compact) 2.dp else 24.dp))
 
             Slider(
-                modifier = sliderModifier,
+                modifier = sliderModifier.then(if(compact) Modifier.height(34.dp) else Modifier),
                 value = sliderValue,
                 onValueChange = {
                     val steps = ((it - min) / step).roundToInt()
@@ -139,12 +141,12 @@ internal fun SliderSettingContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = min.toString(),
+                    text = valueFormatter?.invoke(min) ?: min.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = max.toString(),
+                    text = valueFormatter?.invoke(max) ?: max.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
