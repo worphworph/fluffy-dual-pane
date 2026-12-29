@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:theme="@android:style/Theme.Material.NoActionBar" android:label="Librera neutral test" android:hardwareAccelerated="true"><activity android:name=".MainActivity" android:exported="true"/></application></manifest>
