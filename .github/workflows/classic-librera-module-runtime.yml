@@ -1,0 +1,115 @@
+name: Actual extracted classic Librera module runtime
+on:
+  push:
+    branches: [test-classic-librera-module-runtime]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Expose Android SDK tools
+        run: |
+          SDK="$ANDROID_HOME"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+      - name: Build pinned native Librera codecs and original test inputs
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraSource"
+          test "$(git -C "$RUNNER_TEMP/LibreraSource" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
+          git clone --depth 1 --branch v0.12 https://github.com/bfabiszewski/libmobi.git "$RUNNER_TEMP/LibMobiTest"
+          test "$(git -C "$RUNNER_TEMP/LibMobiTest" rev-parse HEAD)" = 85dcfe803fc2a21020ddcf15c3eb66b93d388add
+          mkdir -p test-fixtures/classic-librera-module-runtime/src/main/assets "$RUNNER_TEMP/module-native/x86_64"
+          cp "$RUNNER_TEMP/LibMobiTest/tests/samples"/sample-{cp1252,ncx,unicode-uncompressed}.mobi test-fixtures/classic-librera-module-runtime/src/main/assets/
+          cp "$RUNNER_TEMP/LibreraSource/app/src/test/resources/office"/test.{doc,docx,odt,rtf} test-fixtures/classic-librera-module-runtime/src/main/assets/
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev djvulibre-bin
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$NDK/ndk-build"
+          mkdir -p "$HOME/.gradle"
+          echo "librera_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          echo "librera_fdroid_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          python3 test-fixtures/classic-librera-module-runtime/native_test.py "$RUNNER_TEMP/LibreraSource"
+          cp "$RUNNER_TEMP/LibreraSource/Builder/mupdf-1.28.5-fdroid/platform/librera/libs/x86_64/"lib{mupdf,archive,mobi,djvu,tiff}.so "$RUNNER_TEMP/module-native/x86_64/"
+          python3 test-fixtures/classic-librera-module-runtime/prepare_formats.py
+          python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
+          python3 test-fixtures/classic-librera-module-runtime/prepare_more.py
+          c44 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.djvu
+          rm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm
+      - name: Start ephemeral Android emulator (bounded and diagnostic)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/librera-module-emulator.log"
+          trap 'echo "::error::Emulator setup failed"; test ! -f "$LOG" || tail -100 "$LOG"; timeout 5 adb devices -l || true' ERR
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          IMAGE='system-images;android-35;google_apis;x86_64'
+          sdkmanager --list_installed
+          timeout 300 sdkmanager --install "$IMAGE" emulator platform-tools
+          # Official QEMU package requires PulseAudio client runtime even with -no-audio.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          # QEMU's bundled libraries are resolved by the emulator launcher, not raw ldd.
+          ldconfig -p | grep 'libpulse.so.0'
+          emulator -version
+          emulator -accel-check
+          # Both tools must use the exact same AVD registry and config path.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/librera-module-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          unset ANDROID_SDK_HOME
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
+          avdmanager list device -c
+          avdmanager create avd --force --name librera-module-neutral --package "$IMAGE" --abi x86_64 --device pixel_6 --path "$ANDROID_AVD_HOME/librera-module-neutral.avd" </dev/null
+          test -f "$ANDROID_AVD_HOME/librera-module-neutral.ini"
+          test -f "$ANDROID_AVD_HOME/librera-module-neutral.avd/config.ini"
+          grep -E '^(abi.type|image.sysdir.1|hw.cpu.arch)=' "$ANDROID_AVD_HOME/librera-module-neutral.avd/config.ini"
+          emulator -list-avds | grep -x librera-module-neutral
+          timeout 10 adb start-server
+          nohup emulator -avd librera-module-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 </dev/null > "$LOG" 2>&1 &
+          EPID=$!
+          for i in $(seq 1 100); do
+            kill -0 "$EPID" || { echo "Emulator process stopped"; cat "$LOG"; exit 1; }
+            if [[ "$(timeout 4 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then break; fi
+            if [[ "$i" == 100 ]]; then tail -100 "$LOG"; exit 1; fi
+            sleep 2
+          done
+          timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
+          timeout 10 adb -s emulator-5554 shell wm size 1920x1080
+          timeout 10 adb -s emulator-5554 shell wm density 320
+      - name: Compile only isolated test app linked to actual engine module
+        run: ./gradlew -p test-fixtures/classic-librera-module-runtime :assembleDebug -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      - name: Test actual extracted module sessions and lazy native initialization
+        run: |
+          set -euo pipefail
+          apk="$(find test-fixtures/classic-librera-module-runtime/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          timeout 40 adb -s emulator-5554 install "$apk"
+          timeout 15 adb -s emulator-5554 shell am start -n test.librera.module/.MainActivity
+          for i in $(seq 1 90); do
+            timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I > "$RUNNER_TEMP/module-smoke.log"
+            if grep -q SMOKE_FAIL "$RUNNER_TEMP/module-smoke.log"; then cat "$RUNNER_TEMP/module-smoke.log"; exit 1; fi
+            if grep -Fq "MODULE_ALL_PASS" "$RUNNER_TEMP/module-smoke.log"; then cat "$RUNNER_TEMP/module-smoke.log"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/module-smoke.log"
+          exit 1
+      - name: Final neutral diagnostic
+        if: always()
+        run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true
