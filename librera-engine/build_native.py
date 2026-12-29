@@ -11,6 +11,13 @@ out=pathlib.Path(sys.argv[2]).resolve()
 module=pathlib.Path(__file__).resolve().parent
 def cmd(*args):return subprocess.check_output(args,text=True).strip()
 assert cmd("git","-C",str(root),"rev-parse","HEAD")==L
+# Strict current-source-page export uses the pinned MuPDF structured vector collector.
+# Whole-book export opts=4 and all other native behavior remain unchanged.
+strict_patch=module/"patches/strict-current-page-export.patch"
+subprocess.run(["git","-C",str(root),"apply","--check",str(strict_patch)],check=True)
+subprocess.run(["git","-C",str(root),"apply",str(strict_patch)],check=True)
+subprocess.run(["git","-C",str(root),"diff","--check"],check=True)
+print("LIBRERA_STRICT_PAGE_PATCH",hashlib.sha256(strict_patch.read_bytes()).hexdigest(),flush=True)
 p=root/"Builder/link_to_mupdf_1.28.5.sh"
 s=p.read_text()
 def patch(old,new):
@@ -51,7 +58,7 @@ for name in required:
  digest=hashlib.sha256(source.read_bytes()).hexdigest()
  manifest.append(f"{digest}  {ABI}/{name}")
 symbols=cmd("readelf","-Ws",str(target/"libmupdf.so"))
-for sym in ("Java_org_ebookdroid_droids_mupdf_codec_MuPdfDocument_open","Java_org_ebookdroid_droids_mupdf_codec_MuPdfPage_text116"):
+for sym in ("Java_org_ebookdroid_droids_mupdf_codec_MuPdfDocument_open","Java_org_ebookdroid_droids_mupdf_codec_MuPdfPage_text116","Java_org_ebookdroid_droids_mupdf_codec_MuPdfPage_getPageAsHtml"):
  assert sym in symbols,sym
 (out/"SHA256SUMS").write_text("\n".join(manifest)+"\n")
 subprocess.run(["sha256sum","-c","SHA256SUMS"],cwd=out,check=True)

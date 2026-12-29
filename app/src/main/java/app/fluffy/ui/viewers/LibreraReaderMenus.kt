@@ -157,27 +157,30 @@ private class LibreraBookmarkStore(context:Context,id:String){
     },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
 }
 
-@Composable internal fun LibreraReflowDialog(enabled:Boolean,fontSize:Int,onDismiss:()->Unit,onApply:(Boolean,Int)->Unit){
-    var active by remember{mutableStateOf(enabled)}
+@Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
+    var selected by remember{mutableStateOf(mode)}
     var size by remember{mutableIntStateOf(fontSize)}
     val first=remember{FocusRequester()}
     LaunchedEffect(Unit){runCatching{first.requestFocus()}}
     AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.librera_text_reflow))},text={
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            OutlinedButton(modifier=Modifier.fillMaxWidth().focusRequester(first),onClick={active=!active}){
-                Text(stringResource(if(active)R.string.librera_reflow_on else R.string.librera_reflow_off))
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            val options=listOf(LibreraReflowMode.OFF to R.string.librera_reflow_mode_off,
+                LibreraReflowMode.BOOK to R.string.librera_reflow_mode_book,LibreraReflowMode.PAGE to R.string.librera_reflow_mode_page)
+            options.forEachIndexed{index,(choice,label)->
+                LibreraInfoChoice(stringResource(label),value=if(selected==choice)"✓" else "",
+                    modifier=if(index==0)Modifier.focusRequester(first) else Modifier){selected=choice}
             }
-            if(active){
+            if(selected!=LibreraReflowMode.OFF){
                 LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     OutlinedButton(enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
                     LibreraInfoValue(size.toString())
                     OutlinedButton(enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
                 }
-                LibreraInfoValue(stringResource(R.string.librera_reflow_description))
+                LibreraInfoValue(stringResource(if(selected==LibreraReflowMode.PAGE)R.string.librera_page_wrap_description else R.string.librera_reflow_description))
             }
         }
-    },confirmButton={TextButton(onClick={onApply(active,size)}){Text(stringResource(R.string.apply))}},
+    },confirmButton={TextButton(onClick={onApply(selected,size)}){Text(stringResource(R.string.apply))}},
     dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
 }
 

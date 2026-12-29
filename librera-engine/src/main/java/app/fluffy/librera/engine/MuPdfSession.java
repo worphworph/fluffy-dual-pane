@@ -14,18 +14,32 @@ import java.util.Locale;
 /** Host session for the actual patched Librera native JNI. No initialization until explicitly opened. */
 public final class MuPdfSession implements AutoCloseable {
     private static final Object NATIVE_LOCK = new Object();
-    private static boolean active;
+    private static MuPdfSession primary;
+    private static MuPdfSession pageSecondary;
+    private final boolean secondary;
     private long document;
     private int pageCount;
     private final File accelerator;
     private final boolean reflowable;
-    private MuPdfSession(long document, File accelerator, boolean reflowable) {
-        this.document=document; this.accelerator=accelerator; this.reflowable=reflowable;
+    private MuPdfSession(long document, File accelerator, boolean reflowable,boolean secondary) {
+        this.document=document; this.accelerator=accelerator; this.reflowable=reflowable;this.secondary=secondary;
     }
     public static MuPdfSession open(File path, File accelerator, boolean reflowable,
                                     int width, int height, int fontSize, String password, String css) throws IOException {
+        return openInternal(path,accelerator,reflowable,width,height,fontSize,password,css,false);
+    }
+    /** Only the active primary reader can own one temporary per-page context. */
+    public MuPdfSession openTemporaryPage(File path,File accelerator,int width,int height,int fontSize)throws IOException{
+        synchronized(NATIVE_LOCK){
+            valid();
+            if(this!=primary||secondary||pageSecondary!=null)throw new IOException("Temporary page context is not available");
+            return openInternal(path,accelerator,true,width,height,fontSize,"","",true);
+        }
+    }
+    private static MuPdfSession openInternal(File path,File accelerator,boolean reflowable,int width,int height,int fontSize,String password,String css,boolean secondary)throws IOException{
         synchronized(NATIVE_LOCK) {
-            if (active) throw new IOException("A Librera session is already open");
+            if(!secondary&&primary!=null||secondary&&(primary==null||pageSecondary!=null))
+                throw new IOException("A Librera session is already open");
             if (!path.isFile() || path.length()==0) throw new IOException("Empty document");
             long handle=0;
             try {
@@ -34,9 +48,9 @@ public final class MuPdfSession implements AutoCloseable {
                 handle=MuPdfDocument.open(64*1024*1024,0,path.getPath(),password==null?"":password,
                     css==null?"":css,1,1f,8,accelerator.getPath(),0);
                 if(handle<=0)throw new IOException("Cannot open document");
-                MuPdfSession session=new MuPdfSession(handle,accelerator,reflowable);
+                MuPdfSession session=new MuPdfSession(handle,accelerator,reflowable,secondary);
                 session.layout(width,height,fontSize);
-                active=true;
+                if(secondary)pageSecondary=session;else primary=session;
                 return session;
             } catch(Throwable failure) {
                 if(handle>0)MuPdfDocument.free(handle);
@@ -90,6 +104,14 @@ public final class MuPdfSession implements AutoCloseable {
             return new String(bytes,StandardCharsets.UTF_8);
         }finally{MuPdfPage.free(document,page);}}
     }
+    /** Strict native export returns empty for a page containing unsupported vector paths. */
+    public String strictPageHtml(int index)throws IOException{
+        synchronized(NATIVE_LOCK){long page=openPage(index);try{
+            byte[] bytes=MuPdfPage.getPageAsHtml(document,page,5);
+            if(bytes==null)return "";
+            return new String(bytes,StandardCharsets.UTF_8);
+        }finally{MuPdfPage.free(document,page);}}
+    }
     public int linkPage(String uri) throws IOException {
         synchronized(NATIVE_LOCK){valid();return MuPdfLinks.getLinkPage(document,uri);}
     }
@@ -121,5 +143,14 @@ public final class MuPdfSession implements AutoCloseable {
     }
     public String bookmarkText(int page) throws IOException {synchronized(NATIVE_LOCK){valid();return MuPdfDocument.getBookmarkTextInternal(document,page+1);}}
     public int findBookmarkPage(int page,String text,String pageText,int range)throws IOException{synchronized(NATIVE_LOCK){valid();return MuPdfDocument.findBookmarkPageInternal(document,page+1,text==null?"":text,pageText==null?"":pageText,range)-1;}}
-    @Override public void close(){synchronized(NATIVE_LOCK){if(document>0){try{MuPdfDocument.free(document);}finally{document=0;pageCount=0;active=false;accelerator.delete();}}}}
+    @Override public void close(){synchronized(NATIVE_LOCK){
+        if(document>0){
+            if(this==primary&&pageSecondary!=null){try{pageSecondary.close();}catch(Throwable ignored){}}
+            try{MuPdfDocument.free(document);}finally{
+                document=0;pageCount=0;
+                if(this==primary)primary=null;if(this==pageSecondary)pageSecondary=null;
+                accelerator.delete();
+            }
+        }
+    }}
 }

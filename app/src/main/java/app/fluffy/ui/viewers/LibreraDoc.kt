@@ -26,6 +26,7 @@ internal data class LibreraViewportRequest(
 internal data class LibreraViewportTile(val bitmap: Bitmap, val left: Int, val top: Int)
 
 internal data class LibreraOutlineRow(val title: String, val page: Int, val depth: Int)
+internal data class LibreraPageWrapInfo(val token:Long,val subpageCount:Int)
 
 /** App-side adapter; actual format/render implementations live in the removable engine module. */
 internal class LibreraDoc private constructor(
@@ -79,6 +80,8 @@ internal class LibreraDoc private constructor(
         val ctx=coroutineContext
         synchronized(lock) {
             check(!closed)
+            ctx.ensureActive()
+            closePageWrapLocked()
             require(isTextReflowable||isPdfReflowCandidate)
             require(font in 12..48)
             if(!enabled&&!reflowEnabled)return@synchronized page.coerceIn(0,pageCount-1)
@@ -135,6 +138,58 @@ internal class LibreraDoc private constructor(
         }
     }
     private var originalPdfPageCount=0
+    private var wrappedPage:MuPdfSession?=null
+    private var wrappedToken=0L
+    private val wrappedFile=File(workspace,"current-page.epub")
+    private val wrappedAccel=File(workspace,"current-page.accel")
+
+    private fun closePageWrapLocked(){
+        runCatching{wrappedPage?.close()}
+        wrappedPage=null
+        wrappedToken++
+        wrappedFile.delete();wrappedAccel.delete()
+    }
+    suspend fun closePageWrap(info:LibreraPageWrapInfo)=withContext(Dispatchers.IO){synchronized(lock){if(info.token==wrappedToken)closePageWrapLocked()}}
+
+    /** Own at most ONE temporary secondary context, never convert another source page in advance. */
+    suspend fun preparePageWrap(page:Int,font:Int,width:Int,height:Int):LibreraPageWrapInfo?=withContext(Dispatchers.IO){
+        val ctx=coroutineContext
+        synchronized(lock){
+            check(!closed)
+            ctx.ensureActive()
+            closePageWrapLocked()
+            if(reflowEnabled||!isTextReflowable&&!isPdfReflowCandidate)return@synchronized null
+            val baseline=pdf?:return@synchronized null
+            if(page !in 0 until baseline.pageCount())return@synchronized null
+            // Whole-book PDF conversion is no longer used in this mode.
+            if(isPdfReflowCandidate)reflowFile.delete()
+            try{
+                if(!LibreraPageReflow.convert(baseline,page,wrappedFile){ctx.ensureActive()}) {
+                    closePageWrapLocked();return@synchronized null
+                }
+                ctx.ensureActive()
+                val secondary=baseline.openTemporaryPage(wrappedFile,wrappedAccel,width.coerceAtLeast(64),height.coerceAtLeast(64),font.coerceIn(12,48))
+                wrappedPage=secondary
+                ctx.ensureActive()
+                if(secondary.pageCount()>256){closePageWrapLocked();return@synchronized null}
+                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())
+            }catch(e:kotlinx.coroutines.CancellationException){closePageWrapLocked();throw e}
+            catch(e:Exception){closePageWrapLocked();null}
+            catch(e:OutOfMemoryError){closePageWrapLocked();null}
+        }
+    }
+    suspend fun renderWrapped(info:LibreraPageWrapInfo,index:Int,w:Int,h:Int):Bitmap?=withContext(Dispatchers.IO){
+        synchronized(lock){
+            if(closed||info.token!=wrappedToken)return@synchronized null
+            val secondary=wrappedPage?:return@synchronized null
+            if(index !in 0 until secondary.pageCount())return@synchronized null
+            val b=secondary.bounds(index)
+            val fit=minOf(w.toFloat()/b.width(),h.toFloat()/b.height())
+            val width=ceil(b.width()*fit).toInt().coerceIn(1,w)
+            val height=ceil(b.height()*fit).toInt().coerceIn(1,h)
+            secondary.render(index,width,height,floatArrayOf(width/b.width(),0f,0f,height/b.height(),-b.left*width/b.width(),-b.top*height/b.height()))
+        }
+    }
     val canSearch: Boolean get() = pdf != null || djvu != null
     val canOutline: Boolean get() = pdf != null || djvu != null
     private val boundsCache = LinkedHashMap<Int, RectF>()
@@ -205,6 +260,7 @@ internal class LibreraDoc private constructor(
         synchronized(lock) {
             if(closed)return
             closed=true
+            closePageWrapLocked()
             runCatching{pdf?.close()};runCatching{comic?.close()};runCatching{djvu?.close()}
             cache.evictAll();boundsCache.clear()
             workspace.deleteRecursively()
