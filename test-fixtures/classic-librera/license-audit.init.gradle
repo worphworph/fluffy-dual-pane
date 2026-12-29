@@ -1,0 +1,27 @@
+import groovy.xml.XmlSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+gradle.projectsEvaluated {
+    def p = gradle.rootProject.project(':app')
+    p.tasks.register('auditReaderHostDependencies') {
+        doLast {
+            def cfg = p.configurations.getByName('releaseRuntimeClasspath')
+            def ids = cfg.incoming.resolutionResult.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }
+            println("HOST_COMPONENTS=" + ids.size())
+            def query = p.dependencies.createArtifactResolutionQuery().forComponents(ids).withArtifacts(MavenModule, MavenPomArtifact).execute()
+            query.resolvedComponents.each { comp ->
+                comp.getArtifacts(MavenPomArtifact).each { art ->
+                    if (art instanceof org.gradle.api.artifacts.result.ResolvedArtifactResult) {
+                        def xml = new XmlSlurper(false,false).parse(art.file)
+                        def licenses = xml.licenses.license.collect { it.name.text() + ' | ' + it.url.text() }.join('; ')
+                        println("HOST_LICENSE|" + comp.id.displayName + "|" + (licenses ?: "INHERITED_OR_UNDECLARED"))
+                    } else {
+                        println("HOST_LICENSE_UNRESOLVED|" + comp.id.displayName)
+                    }
+                }
+            }
+            query.unresolvedComponents.each { println("HOST_COMPONENT_UNRESOLVED|" + it.id.displayName) }
+        }
+    }
+}

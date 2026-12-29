@@ -1,0 +1,50 @@
+name: Classic Librera core feasibility
+on:
+  push:
+    branches: [test-classic-librera-core]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install official native build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev
+          df -h .
+          test -n "$ANDROID_HOME"
+          ls -1 "$ANDROID_HOME/ndk"
+          NDK=$(find "$ANDROID_HOME/ndk" -maxdepth 2 -name ndk-build -type f | sort -V | tail -1)
+          test -x "$NDK"
+          mkdir -p "$HOME/.gradle"
+          echo "librera_ndk_dir=$(dirname "$NDK")" >> "$HOME/.gradle/gradle.properties"
+          echo "librera_fdroid_ndk_dir=$(dirname "$NDK")" >> "$HOME/.gradle/gradle.properties"
+          cat "$(dirname "$NDK")/source.properties"
+      - name: Checkout the actual upstream release
+        run: |
+          git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraReader"
+          test "$(git -C "$RUNNER_TEMP/LibreraReader" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
+          test -f "$RUNNER_TEMP/LibreraReader/LICENSE.txt"
+      - name: Compile pinned Librera JNI and native codecs for ARM64 and emulator
+        run: python3 test-fixtures/classic-librera/native_test.py "$RUNNER_TEMP/LibreraReader"
+  host-licenses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Inventory resolved host runtime dependencies and POM licenses
+        run: ./gradlew --build-cache -I test-fixtures/classic-librera/license-audit.init.gradle :app:auditReaderHostDependencies
