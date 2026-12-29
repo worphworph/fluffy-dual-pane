@@ -368,20 +368,31 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
                 if (request.isForMainFrame) failStartup("engine_unavailable")
             }
         }
+        addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (started && !openFailed && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop))
+                updateViewport(this)
+        }
         loadUrl(ENTRY_URL)
         startPoll()
+    }
+
+    // The WebView can be visible at full native size while percentage-height HTML
+    // collapses to zero. Bind its document to measured native pixels before opening.
+    private fun updateViewport(view: WebView) {
+        if (webView === view && view.width > 0 && view.height > 0)
+            view.evaluateJavascript("if(window.fluffyReader)window.fluffyReader.setViewport(${view.width},${view.height})", null)
     }
 
     private fun startEngine(view: WebView, book: FoliateBookSource, attempt: Int = 0) {
         if (webView !== view || started || openFailed) return
         view.evaluateJavascript("typeof window.fluffyReader === 'object'") { ready ->
             if (webView !== view || started || openFailed) return@evaluateJavascript
-            if (ready == "true") {
+            if (ready == "true" && view.width > 0 && view.height > 0) {
                 started = true
                 traceStartup("engine_ready")
                 val args = listOf(JSONObject.quote(fileName), book.size.toString(), JSONObject.quote(sourceMime()),
                     JSONObject.quote(lastSavedCfi), scale.toString(), initialDark.toString()).joinToString(",")
-                runJs("open($args)")
+                view.evaluateJavascript("if(window.fluffyReader){window.fluffyReader.setViewport(${view.width},${view.height});window.fluffyReader.open($args)}", null)
             } else if (attempt < 60) {
                 handler.postDelayed({ startEngine(view, book, attempt + 1) }, 150)
             } else failStartup("engine_unavailable")

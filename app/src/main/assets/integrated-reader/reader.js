@@ -104,7 +104,22 @@ function cancelSearch() {
     state.busy = false
     changed()
 }
+// Android WebView can report a zero percentage-height layout despite a visible,
+// nonzero native surface. Bind the document/host to the actual native viewport.
+// Values are physical view pixels; page zoom is managed separately by Foliate.
+function setViewport(nativeWidth, nativeHeight) {
+    const ratio = Number(window.devicePixelRatio) || 1
+    if (!Number.isFinite(nativeWidth) || !Number.isFinite(nativeHeight) ||
+        nativeWidth <= 0 || nativeHeight <= 0 || ratio <= 0) return false
+    const width = Math.max(1, Math.floor(nativeWidth / ratio))
+    const height = Math.max(1, Math.floor(nativeHeight / ratio))
+    for (const element of [document.documentElement, document.body, view]) {
+        element.style.width = width + 'px'
+        element.style.height = height + 'px'
+    }
+    return true
+}
 function snapshot(previous) {
     return revision === previous ? null : JSON.stringify({ revision, ...state })
 }
-window.fluffyReader = { open, turn, go, style, find, cancelSearch, snapshot }
+window.fluffyReader = { open, turn, go, style, find, cancelSearch, snapshot, setViewport }
