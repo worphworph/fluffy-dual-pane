@@ -50,6 +50,23 @@ public final class MainActivity extends Activity{
  try(DjvuSession djvu=DjvuSession.open(asset("neutral.djv"))){RectF dim=djvu.bounds(0);require(dim.width()>0&&dim.height()>0,"DJV dimensions");Bitmap bmp=djvu.render(0,128,128,new RectF(0,0,1,1));require(nonwhite(bmp)>20,"DJV blank");bmp.recycle();Log.i("ModuleSmoke","ALIAS_PASS neutral.djv");}
  for(String n:new String[]{"a.pdf","a.epub","a.fb2","a.fbd","a.fb2.zip","a.fbz","a.mobi","a.azw","a.azw3","a.azw4","a.pdb","a.prc","a.doc","a.docx","a.odt","a.rtf","a.cbz","a.cbr","a.djvu","a.djv","a.xps","a.oxps","a.txt","a.html","a.htm","a.xhtml"})require(LibreraFormat.ofName(n)!=null,"unrecognized alias "+n);
  Log.i("ModuleSmoke","ALL_26_EXTENSIONS_RECOGNIZED");
+ boolean genuineFailure=false;
+ for(String n:new String[]{"genuine-kf8.azw3","genuine-palmdoc.pdb","genuine-palmdoc.prc","genuine-print-replica.azw4"}){
+   try{File ws=new File(getCacheDir(),"genuine-"+n);require(ws.mkdirs()||ws.isDirectory(),"genuine workspace");
+     File converted=LibreraConverters.toEpub(asset(n),LibreraFormat.extension(n),new File(ws,"converted.epub"));
+     if(n.endsWith(".azw4")){
+       // Ensure the conversion actually transported the embedded original PDF, not a blank XHTML placeholder.
+       byte[] expected=Files.readAllBytes(asset("neutral.pdf").toPath());
+       boolean pdfFound=false;try(java.util.zip.ZipFile zip=new java.util.zip.ZipFile(converted)){
+         var es=zip.entries();while(es.hasMoreElements()){var e=es.nextElement();if(e.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf"))try(var in=zip.getInputStream(e)){if(java.util.Arrays.equals(in.readAllBytes(),expected))pdfFound=true;}}
+       }require(pdfFound,"Print Replica converted archive lacks original PDF");
+       // Same reflow route as actual Fluffy; successful paint is mandatory.
+       renderBook(converted,true,null,false);
+     }else renderBook(converted,true,null,false);
+     Log.i("ModuleSmoke","GENUINE_PASS "+n);
+   }catch(Throwable ex){genuineFailure=true;Log.e("ModuleSmoke","GENUINE_FAIL "+n,ex);}
+ }
+ require(!genuineFailure,"one or more genuine variants failed");
  state("allClosed");Log.i("ModuleSmoke","MODULE_ALL_PASS");
  }catch(Throwable e){Log.e("ModuleSmoke","SMOKE_FAIL",e);}},"isolated-module-test").start();}
 }

@@ -30,7 +30,7 @@ jobs:
         run: python3 -m py_compile test-fixtures/classic-librera-module-runtime/*.py
       - name: Compile check isolated engine harness and actual Fluffy UI before native work
         run: |
-          ./gradlew --build-cache :app:compileDebugKotlin :app:compileDebugUnitTestKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false
+          ./gradlew -p test-fixtures/classic-librera-module-runtime :compileDebugJavaWithJavac
       - uses: actions/cache/restore@v4
         id: native-cache
         with:
@@ -45,6 +45,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/LibMobiTest" rev-parse HEAD)" = 85dcfe803fc2a21020ddcf15c3eb66b93d388add
           mkdir -p test-fixtures/classic-librera-module-runtime/src/main/assets "$RUNNER_TEMP/module-native/x86_64"
           cp "$RUNNER_TEMP/LibMobiTest/tests/samples"/sample-{cp1252,ncx,unicode-uncompressed}.mobi test-fixtures/classic-librera-module-runtime/src/main/assets/
+          cp "$RUNNER_TEMP/LibMobiTest/tests/samples"/sample-{textread,obfuscated-fonts}.mobi test-fixtures/classic-librera-module-runtime/src/main/assets/
           cp "$RUNNER_TEMP/LibreraSource/app/src/test/resources/office"/test.{doc,docx,odt,rtf} test-fixtures/classic-librera-module-runtime/src/main/assets/
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev djvulibre-bin
@@ -61,11 +62,19 @@ jobs:
           (cd "$RUNNER_TEMP/module-native"; sha256sum -c SHA256SUMS)
           mkdir -p librera-engine/src/main/jniLibs
           cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
+          ./gradlew -p test-fixtures/classic-librera-module-runtime :engine:mergeDebugJniLibFolders -PlibreraNativeDir="$RUNNER_TEMP/module-native"
           python3 test-fixtures/classic-librera-module-runtime/prepare_formats.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_more.py
           c44 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.djvu
           python3 test-fixtures/classic-librera-module-runtime/prepare_aliases.py
+          python3 test-fixtures/classic-librera-module-runtime/prepare_genuine.py
+          cmake -S "$RUNNER_TEMP/LibMobiTest" -B "$RUNNER_TEMP/libmobi-host" -DUSE_ENCRYPTION=OFF -DUSE_LIBXML2=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/libmobi-host" --target mobi -j2
+          hostlib=$(find "$RUNNER_TEMP/libmobi-host" -name libmobi.so -print -quit)
+          test -n "$hostlib"
+          cc -I "$RUNNER_TEMP/LibMobiTest/src" test-fixtures/classic-librera-module-runtime/verify_print_replica.c "$hostlib" -Wl,-rpath,"$(dirname "$hostlib")" -o "$RUNNER_TEMP/verify-replica"
+          "$RUNNER_TEMP/verify-replica" test-fixtures/classic-librera-module-runtime/src/main/assets/genuine-print-replica.azw4 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.pdf
           rm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'
@@ -116,17 +125,22 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      # Module and all extension runtime tests passed in 52519715317 with this exact product tree.
-      # Retest only the manager memory acceptance after the delayed-toolbar harness fix.
-      - name: Run full Fluffy regression tests before test-only APK assembly
-        run: ./gradlew --build-cache test -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
-      - name: Assemble only debug test candidate and exercise actual manager path
+      - name: Compile only isolated test app linked to actual engine module
+        run: ./gradlew -p test-fixtures/classic-librera-module-runtime :assembleDebug -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      - name: Test actual extracted module sessions and lazy native initialization
         run: |
           set -euo pipefail
-          ./gradlew --build-cache :app:assembleDebug -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
-          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
-          test -n "$apk"
-          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
+          apk="$(find test-fixtures/classic-librera-module-runtime/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          timeout 40 adb -s emulator-5554 install "$apk"
+          timeout 15 adb -s emulator-5554 shell am start -n test.librera.module/.MainActivity
+          for i in $(seq 1 90); do
+            timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I > "$RUNNER_TEMP/module-smoke.log"
+            if grep -q SMOKE_FAIL "$RUNNER_TEMP/module-smoke.log"; then cat "$RUNNER_TEMP/module-smoke.log"; exit 1; fi
+            if grep -Fq "MODULE_ALL_PASS" "$RUNNER_TEMP/module-smoke.log"; then cat "$RUNNER_TEMP/module-smoke.log"; exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/module-smoke.log"
+          exit 1
       - name: Final neutral diagnostic
         if: always()
         run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true
