@@ -82,6 +82,17 @@ public final class MuPdfSession implements AutoCloseable {
             StringBuilder text=new StringBuilder();for(TextChar ch:chars)if(ch!=null&&Character.isValidCodePoint(ch.c))text.appendCodePoint(ch.c);return text.toString();
         }finally{MuPdfPage.free(document,page);}}
     }
+    /** Upstream classic Librera PDF reflow: preserve image blocks in native HTML export. */
+    public String pageHtmlWithImages(int index) throws IOException {
+        synchronized(NATIVE_LOCK){long page=openPage(index);try{
+            byte[] bytes=MuPdfPage.getPageAsHtml(document,page,4);
+            if(bytes==null)throw new IOException("Unable to export PDF page");
+            return new String(bytes,StandardCharsets.UTF_8);
+        }finally{MuPdfPage.free(document,page);}}
+    }
+    public int linkPage(String uri) throws IOException {
+        synchronized(NATIVE_LOCK){valid();return MuPdfLinks.getLinkPage(document,uri);}
+    }
     public List<Integer> findPages(String query) throws IOException {
         if(query==null||query.trim().isEmpty())return Collections.emptyList();
         String needle=query.toLowerCase(Locale.ROOT); List<Integer> matches=new ArrayList<>();

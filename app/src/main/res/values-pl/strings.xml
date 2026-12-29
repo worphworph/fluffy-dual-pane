@@ -446,4 +446,10 @@
     <string name="pdf_find_empty">Brak pasujących stron</string>
     <string name="pdf_outline">Spis treści</string>
     <string name="pdf_outline_empty">Brak spisu treści</string>
+    <string name="librera_text_reflow">Dopasuj tekst do ekranu</string>
+    <string name="librera_reflow_on">Dopasowanie tekstu: włączone</string>
+    <string name="librera_reflow_off">Dopasowanie tekstu: wyłączone</string>
+    <string name="librera_reflow_font_size">Rozmiar tekstu: %1$d</string>
+    <string name="librera_reflow_description">Zawijaj tekst do szerokości ekranu. PDF z tekstem jest tymczasowo konwertowany offline. Oryginał pozostaje bez zmian.</string>
+    <string name="librera_reflow_failed">Nie udało się dopasować tekstu. Zachowano poprzedni układ.</string>
 </resources>

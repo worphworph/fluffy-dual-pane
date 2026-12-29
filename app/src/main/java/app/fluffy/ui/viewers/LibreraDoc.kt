@@ -30,13 +30,111 @@ internal data class LibreraOutlineRow(val title: String, val page: Int, val dept
 /** App-side adapter; actual format/render implementations live in the removable engine module. */
 internal class LibreraDoc private constructor(
     private val workspace: File,
-    private val pdf: MuPdfSession?,
+    private var pdf: MuPdfSession?,
     private val comic: ComicSession?,
-    private val djvu: DjvuSession?
+    private val djvu: DjvuSession?,
+    private val sourceFile: File? = null,
+    private val sourceType: LibreraFormat? = null,
+    private val sourceW: Int = 0,
+    private val sourceH: Int = 0,
+    private val password: String = "",
+    val isTextReflowable: Boolean = false
 ) : AutoCloseable {
     private val lock = Any()
     private var closed = false
-    val pageCount: Int = pdf?.pageCount() ?: comic?.pageCount() ?: djvu?.pageCount() ?: 0
+    @Volatile private var currentPageCount = pdf?.pageCount() ?: comic?.pageCount() ?: djvu?.pageCount() ?: 0
+    val pageCount: Int get() = currentPageCount
+    val isPdfReflowCandidate: Boolean get() = sourceType == LibreraFormat.PDF
+    private val reflowFile = File(workspace,"pdf-reflow.epub")
+    private var reflowEnabled = false
+    private var reflowFont = 18
+    private var reflowWidth = sourceW
+    private var reflowHeight = sourceH
+
+    // Probe only a bounded sample on demand; don't offer reflow without proven selectable text.
+    suspend fun hasPdfText(page:Int):Boolean = withContext(Dispatchers.IO) {
+        if(!isPdfReflowCandidate)return@withContext false
+        if(reflowEnabled)return@withContext true
+        val n=pageCount
+        if(n<=0)return@withContext false
+        val samples=(listOf(page,0,1,2,n/4,n/2,n*3/4,n-1)).map{it.coerceIn(0,n-1)}.distinct()
+        samples.any { p -> coroutineContext.ensureActive(); synchronized(lock) {
+            !closed && LibreraPdfReflow.hasText(pdf?.text(p))
+        }}
+    }
+
+    private fun proportionalPage(oldPage:Int,oldCount:Int,newCount:Int):Int =
+        if(oldCount<=1||newCount<=1)0 else ((oldPage.toLong()*(newCount-1))/(oldCount-1)).toInt().coerceIn(0,newCount-1)
+
+    private fun locate(session:MuPdfSession,oldPage:Int,oldCount:Int,hint:String):Int {
+        val count=session.pageCount()
+        val approx=proportionalPage(oldPage,oldCount,count)
+        if(hint.isBlank())return approx
+        return runCatching { session.findBookmarkPage(approx,hint,hint,32) }.getOrDefault(-1)
+            .takeIf{it in 0 until count}?:approx
+    }
+
+    /** Change layout only on explicit reader action, with old renders drained by lock. */
+    suspend fun setReflow(enabled:Boolean,font:Int,width:Int,height:Int,page:Int):Int = withContext(Dispatchers.IO) {
+        val ctx=coroutineContext
+        synchronized(lock) {
+            check(!closed)
+            require(isTextReflowable||isPdfReflowCandidate)
+            require(font in 12..48)
+            if(!enabled&&!reflowEnabled)return@synchronized page.coerceIn(0,pageCount-1)
+            val old=pdf?:throw IOException("No text reader")
+            val oldCount=old.pageCount()
+            val oldPage=page.coerceIn(0,oldCount-1)
+            val hint=runCatching { old.bookmarkText(oldPage) }.getOrDefault("")
+            val w=if(enabled)width.coerceAtLeast(64) else sourceW
+            val h=if(enabled)height.coerceAtLeast(64) else sourceH
+            val size=if(enabled)font else 18
+            ctx.ensureActive()
+            var next=old
+            var originalPageHint:Int?=null
+            if(isPdfReflowCandidate && enabled!=reflowEnabled) {
+                if(enabled) {
+                    // Conversion runs once into the private reader workspace. Original PDF remains open on failure.
+                    if(!reflowFile.isFile) LibreraPdfReflow.convert(old,reflowFile) { ctx.ensureActive() }
+                } else {
+                    // Original source page corresponding to the last reflow chapter, when the native links resolve.
+                    var low=0
+                    var high=(originalPdfPageCount-1).coerceAtLeast(0)
+                    while(low<=high) {
+                        val mid=(low+high)/2
+                        val linked=runCatching{old.linkPage("OEBPS/"+LibreraPdfReflow.pageHref(mid))}.getOrDefault(-1)
+                        if(linked<0)break
+                        if(linked<=oldPage){originalPageHint=mid;low=mid+1}else high=mid-1
+                    }
+                }
+                if(enabled)originalPdfPageCount=oldCount
+                ctx.ensureActive()
+                old.close()
+                val newFile=if(enabled)reflowFile else sourceFile?:throw IOException("Missing input")
+                try {
+                    next=MuPdfSession.open(newFile,File(workspace,"layout.accel"),enabled,w,h,size,if(enabled)"" else password,"")
+                    pdf=next
+                } catch(e:Throwable) {
+                    // Keep the original active mode if a converted EPUB or reopen fails.
+                    val previousFile=if(reflowEnabled)reflowFile else sourceFile?:throw e
+                    pdf=MuPdfSession.open(previousFile,File(workspace,"layout.accel"),reflowEnabled,reflowWidth,reflowHeight,reflowFont,if(reflowEnabled)"" else password,"")
+                    cache.evictAll();boundsCache.clear();throw e
+                }
+            } else {
+                try { next.layout(w,h,size) }
+                catch(e:Throwable) { runCatching{next.layout(reflowWidth,reflowHeight,reflowFont)};cache.evictAll();boundsCache.clear();throw e }
+            }
+            val count=next.pageCount()
+            val anchor=if(isPdfReflowCandidate&&enabled&&!reflowEnabled)
+                runCatching{next.linkPage("OEBPS/"+LibreraPdfReflow.pageHref(oldPage))}.getOrDefault(-1).takeIf{it in 0 until count}
+            else originalPageHint?.takeIf{it in 0 until count}
+            currentPageCount=count
+            reflowEnabled=enabled;reflowFont=size;reflowWidth=w;reflowHeight=h
+            cache.evictAll();boundsCache.clear()
+            anchor?:locate(next,oldPage,oldCount,hint)
+        }
+    }
+    private var originalPdfPageCount=0
     val canSearch: Boolean get() = pdf != null || djvu != null
     val canOutline: Boolean get() = pdf != null || djvu != null
     private val boundsCache = LinkedHashMap<Int, RectF>()
@@ -113,6 +211,17 @@ internal class LibreraDoc private constructor(
         }
     }
     companion object {
+        /** Exclude EPUBs explicitly declaring fixed/pre-paginated layout. */
+        private fun isFixedEpub(file:File):Boolean = runCatching {
+            java.util.zip.ZipFile(file).use { zip ->
+                zip.entries().asSequence().filter { !it.isDirectory&&it.name.endsWith(".opf",ignoreCase=true)&&it.size in 1..2_000_000 }
+                    .any { entry ->
+                        val opf=zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use{it.readText()}
+                        Regex("""(?is)<meta\b[^>]*property\s*=\s*["']rendition:layout["'][^>]*>\s*pre-paginated\s*</meta>""").containsMatchIn(opf) ||
+                        Regex("""(?is)<meta\b[^>]*name\s*=\s*["']fixed-layout["'][^>]*content\s*=\s*["']true["']""").containsMatchIn(opf)
+                    }
+            }
+        }.getOrDefault(false)
         suspend fun open(context: Context,io:SafIo,uri:Uri,name:String,layoutW:Int,layoutH:Int,password:String=""): LibreraDoc =
             withContext(Dispatchers.IO) {
                 val type=LibreraFormat.ofName(name) ?: throw IOException("Unsupported document format")
@@ -131,7 +240,11 @@ internal class LibreraDoc private constructor(
                         LibreraFormat.DJVU -> LibreraDoc(workspace,null,null,DjvuSession.open(file))
                         else -> {
                             val actual=if(type.convert)LibreraConverters.toEpub(file,LibreraFormat.extension(name),File(workspace,"converted.epub")) else file
-                            LibreraDoc(workspace,MuPdfSession.open(actual,File(workspace,"layout.accel"),type.reflowable,layoutW.coerceAtLeast(64),layoutH.coerceAtLeast(64),18,password,""),null,null)
+                            val lw=layoutW.coerceAtLeast(64);val lh=layoutH.coerceAtLeast(64)
+                            LibreraDoc(workspace,MuPdfSession.open(actual,File(workspace,"layout.accel"),type.reflowable,lw,lh,18,password,""),null,null,
+                                sourceFile=actual,sourceType=type,sourceW=lw,sourceH=lh,password=password,
+                                isTextReflowable=type.reflowable && !isFixedEpub(actual))
+
                         }
                     }
                     coroutineContext.ensureActive();result

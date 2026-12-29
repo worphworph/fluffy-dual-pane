@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -277,11 +278,16 @@ private fun FullscreenLibreraViewer(
         return
     }
 
-    val pageCount = doc!!.pageCount
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
-    LaunchedEffect(uri, pageCount) {
-        runCatching { pagerState.scrollToPage(0) }
-    }
+    var pageCount by remember(doc) { mutableStateOf(doc!!.pageCount) }
+    var layoutEpoch by remember(doc) { mutableStateOf(0) }
+    var layoutPage by remember(doc) { mutableStateOf(0) }
+    var textReflow by remember(doc) { mutableStateOf(false) }
+    var textSize by remember(doc) { mutableStateOf(24) }
+    var textSizePreferred by remember(doc) { mutableStateOf(24) }
+    var layoutBusy by remember(doc) { mutableStateOf(false) }
+    var layoutFailure by remember(doc) { mutableStateOf(false) }
+    var pdfTextAvailable by remember(doc) { mutableStateOf(false) }
+    val pagerState = key(layoutEpoch) { rememberPagerState(initialPage = layoutPage, pageCount = { pageCount }) }
     BackHandler { onClose() }
 
     val cfg = LocalConfiguration.current
@@ -306,11 +312,12 @@ private fun FullscreenLibreraViewer(
     var zoomTarget by remember(uri) { mutableFloatStateOf(1f) }
     var okHoldJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var okLongTriggered by remember { mutableStateOf(false) }
-    var panLeft: (() -> Unit)? by remember { mutableStateOf(null) }
-    var panRight: (() -> Unit)? by remember { mutableStateOf(null) }
-    var panUp: (() -> Unit)? by remember { mutableStateOf(null) }
-    var panDown: (() -> Unit)? by remember { mutableStateOf(null) }
+    var panLeft: ((Boolean) -> Unit)? by remember { mutableStateOf(null) }
+    var panRight: ((Boolean) -> Unit)? by remember { mutableStateOf(null) }
+    var panUp: ((Boolean) -> Unit)? by remember { mutableStateOf(null) }
+    var panDown: ((Boolean) -> Unit)? by remember { mutableStateOf(null) }
 
+    var releasePan: ((Int,Int) -> Unit)? by remember { mutableStateOf(null) }
     val counterFocus = remember { FocusRequester() }
     val editorFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -323,6 +330,7 @@ private fun FullscreenLibreraViewer(
     BackHandler(enabled = editingPageNumber) { editingPageNumber = false; keyboard?.hide() }
 
     fun stepPage(delta: Int) {
+        if(layoutBusy)return
         val page = (pagerState.currentPage + delta).coerceIn(0, pageCount - 1)
         if (!isNavigating && page != pagerState.currentPage) {
             isNavigating = true
@@ -331,7 +339,33 @@ private fun FullscreenLibreraViewer(
             }
         }
     }
+    fun changeTextLayout(enabled:Boolean,size:Int) {
+        if(layoutBusy)return
+        val current=doc?:return
+        if(enabled&&!current.isTextReflowable&&!pdfTextAvailable)return
+        val page=pagerState.currentPage
+        layoutBusy=true;layoutFailure=false
+        // Tear down the old page composables before changing native layout; their cached bitmaps
+        // cannot be displayed after repagination. The doc itself stays owned by the activity.
+        viewerScope.launch {
+            try {
+                androidx.compose.runtime.withFrameNanos { }
+                val w=with(density){viewportW.toDp().value.roundToInt()}
+                val h=with(density){viewportH.toDp().value.roundToInt()}
+                val mapped=current.setReflow(enabled,size,w,h,page)
+                layoutPage=mapped;pageCount=current.pageCount
+                textReflow=enabled;textSize=size
+                if(size>18)textSizePreferred=size
+                zoomMode=false;zoomTarget=1f
+                layoutEpoch++
+            } catch(e:CancellationException){ throw e }
+            catch(e:Exception){ layoutFailure=true }
+            finally{layoutBusy=false;runCatching{counterFocus.requestFocus()}}
+        }
+    }
     fun adjustZoom(delta: Float) {
+        if(layoutBusy)return
+        if(textReflow){changeTextLayout(true,(textSize+if(delta>0)2 else -2).coerceIn(12,48));return}
         val value = (((zoomTarget + delta) * 10f).roundToInt() / 10f).coerceIn(1f, 5f)
         zoomTarget = value
         if (value > 1.01f) {
@@ -350,7 +384,7 @@ private fun FullscreenLibreraViewer(
     var readerMenu by remember { mutableStateOf<LibreraMenu?>(null) }
     val closeReaderMenu = { readerMenu = null; runCatching { counterFocus.requestFocus() }; Unit }
     var actionOverlayOpen by remember { mutableStateOf(false) }
-    val oledDialogOpen = editingPageNumber || readerMenu != null || actionOverlayOpen
+    val oledDialogOpen = editingPageNumber || readerMenu != null || actionOverlayOpen || layoutBusy || layoutFailure
 
     // The timers exist only while this activity is resumed and the optional reader mode is on.
     LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.interactionEpoch) {
@@ -431,10 +465,23 @@ private fun FullscreenLibreraViewer(
                                                 okHoldJob?.cancel()
                                                 okHoldJob = null
                                                 if (!okLongTriggered && !native.isCanceled) {
-                                                    zoomTarget = if (zoomMode) 1f else calibratedZoom
-                                                    toggleZoom?.invoke()
+                                                    if(textReflow) changeTextLayout(true,if(textSize==18)textSizePreferred else 18)
+                                                    else if(!layoutBusy) {
+                                                        zoomTarget = if (zoomMode) 1f else calibratedZoom
+                                                        toggleZoom?.invoke()
+                                                    }
                                                 }
                                                 okLongTriggered = false
+                                            }
+                                            return@onPreviewKeyEvent true
+                                        }
+                                        if (ev.type == KeyEventType.KeyUp && zoomMode) {
+                                            when(ev.key) {
+                                                Key.DirectionUp -> releasePan?.invoke(0,1)
+                                                Key.DirectionDown -> releasePan?.invoke(0,-1)
+                                                Key.DirectionLeft -> releasePan?.invoke(1,0)
+                                                Key.DirectionRight -> releasePan?.invoke(-1,0)
+                                                else -> return@onPreviewKeyEvent false
                                             }
                                             return@onPreviewKeyEvent true
                                         }
@@ -442,10 +489,10 @@ private fun FullscreenLibreraViewer(
                                         when (ev.key) {
                                             Key.Plus, Key.NumPadAdd, Key.Equals -> { adjustZoom(0.1f); true }
                                             Key.Minus, Key.NumPadSubtract -> { adjustZoom(-0.1f); true }
-                                            Key.DirectionUp -> { if (zoomMode) panUp?.invoke() else stepPage(-1); true }
-                                            Key.DirectionDown -> { if (zoomMode) panDown?.invoke() else stepPage(1); true }
-                                            Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(); true } else false
-                                            Key.DirectionRight -> if (zoomMode) { panRight?.invoke(); true } else false
+                                            Key.DirectionUp -> { if (zoomMode) panUp?.invoke(native.repeatCount>0) else stepPage(-1); true }
+                                            Key.DirectionDown -> { if (zoomMode) panDown?.invoke(native.repeatCount>0) else stepPage(1); true }
+                                            Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(native.repeatCount>0); true } else false
+                                            Key.DirectionRight -> if (zoomMode) { panRight?.invoke(native.repeatCount>0); true } else false
                                             else -> false
                                         }
                                     }
@@ -475,7 +522,7 @@ private fun FullscreenLibreraViewer(
                         IconButton(onClick = { adjustZoom(-0.1f) }) {
                             Icon(Icons.Filled.Remove, contentDescription = "−")
                         }
-                        Text("${(zoomTarget * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
+                        Text(if(textReflow) "${(textSize*100f/18f).roundToInt()}%" else "${(zoomTarget * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
                         IconButton(onClick = { adjustZoom(0.1f) }) {
                             Icon(Icons.Filled.Add, contentDescription = "+")
                         }
@@ -498,6 +545,17 @@ private fun FullscreenLibreraViewer(
                                 LibreraMenuItem(Icons.Filled.Bookmark,R.string.reader_bookmarks,close) { readerMenu=LibreraMenu.BOOKMARKS }
                                 LibreraMenuItem(Icons.Filled.List,R.string.pdf_outline,close,doc?.canOutline==true) { readerMenu=LibreraMenu.OUTLINE }
                                 LibreraMenuItem(Icons.Filled.Search,R.string.pdf_find,close,doc?.canSearch==true) { readerMenu=LibreraMenu.SEARCH }
+                                // PDF text probe starts only when the reader's overflow is opened.
+                                val active=doc
+                                LaunchedEffect(active,pagerState.currentPage) {
+                                    if(active?.isPdfReflowCandidate==true && !pdfTextAvailable) {
+                                        try { pdfTextAvailable=active.hasPdfText(pagerState.currentPage) }
+                                        catch(e:CancellationException){throw e}
+                                        catch(e:Exception){pdfTextAvailable=false}
+                                    }
+                                }
+                                if(active?.isTextReflowable==true || pdfTextAvailable)
+                                    LibreraMenuItem(Icons.Filled.List,R.string.librera_text_reflow,close,!layoutBusy) { readerMenu=LibreraMenu.REFLOW }
                                 if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
                             },
                             onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
@@ -523,7 +581,8 @@ private fun FullscreenLibreraViewer(
                 translationX = if (size.width > inset) oled.shiftX.toFloat() else 0f
                 translationY = if (size.height > inset) oled.shiftY.toFloat() else 0f
             } else Modifier
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize().then(oledShift), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
+            if(layoutBusy) CircularWavyProgressIndicator()
+            else HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize().then(oledShift), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
                 BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -592,10 +651,10 @@ private fun FullscreenLibreraViewer(
                         }
                     }
 
-                    fun panBy(dx: Int, dy: Int) {
+                    fun panBy(dx: Int, dy: Int,repeated:Boolean) {
                         if (!knownAspect || scaleAnim.isRunning || scaleAnim.value <= 1.01f) return
                         val bounds = LibreraPanBounds.from(pageFitWidth, pageFitHeight, vw, vh, scaleAnim.value)
-                        panMotion.move(offsetAnim.value, dx, dy, bounds) { offsetAnim.snapTo(it) }
+                        panMotion.move(offsetAnim.value, dx, dy, bounds,repeated) { offsetAnim.snapTo(it) }
                     }
 
                     LaunchedEffect(page, pagerState.currentPage, vw, vh) {
@@ -620,10 +679,11 @@ private fun FullscreenLibreraViewer(
                                 zoomMode = target > 1.01f
                                 animateZoomTo(target.coerceIn(1f, 5f), anchorTop = scaleAnim.value <= 1.01f && target > 1f)
                             }
-                            panLeft = { panBy(panStep, 0) }
-                            panRight = { panBy(-panStep, 0) }
-                            panUp = { panBy(0, panStep) }
-                            panDown = { panBy(0, -panStep) }
+                            panLeft = { repeat -> panBy(panStep, 0,repeat) }
+                            panRight = { repeat -> panBy(-panStep, 0,repeat) }
+                            panUp = { repeat -> panBy(0, panStep,repeat) }
+                            panDown = { repeat -> panBy(0, -panStep,repeat) }
+                            releasePan = { dx,dy -> panMotion.release(dx,dy) }
                         }
                     }
 
@@ -662,9 +722,13 @@ private fun FullscreenLibreraViewer(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .pointerInput(page) {
+                            .pointerInput(page,textReflow,textSize) {
                                 detectTapGestures(
                                     onDoubleTap = { pos ->
+                                        if(textReflow) {
+                                            changeTextLayout(true,if(textSize==18)textSizePreferred else 18)
+                                            return@detectTapGestures
+                                        }
                                         val s = scaleAnim.value
                                         val next = when {
                                             s < 1.75f -> 2f
@@ -741,6 +805,12 @@ private fun FullscreenLibreraViewer(
             LibreraMenu.BOOKMARKS -> LibreraBookmarkDialog(originalUri.toString(),current,pagerState.currentPage,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
             LibreraMenu.OUTLINE -> LibreraOutlineDialog(current,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
             LibreraMenu.SEARCH -> LibreraSearchDialog(current,{ page -> viewerScope.launch { pagerState.scrollToPage(page) } },closeReaderMenu)
+            LibreraMenu.REFLOW -> LibreraReflowDialog(
+                enabled = textReflow,
+                fontSize = textSize,
+                onDismiss = closeReaderMenu,
+                onApply = { enabled, size -> closeReaderMenu(); changeTextLayout(enabled,size) }
+            )
             LibreraMenu.OLED_BRIGHTNESS -> SliderSettingDialog(
                 title = stringResource(R.string.setting_librera_oled_brightness),
                 currentValue = appSettings.libreraOledBrightness,
@@ -751,6 +821,12 @@ private fun FullscreenLibreraViewer(
             null -> Unit
         }
     }
+    if(layoutFailure) androidx.compose.material3.AlertDialog(
+        onDismissRequest={layoutFailure=false},
+        title={Text(stringResource(R.string.librera_text_reflow))},
+        text={Text(stringResource(R.string.librera_reflow_failed))},
+        confirmButton={Button(onClick={layoutFailure=false}){Text(stringResource(R.string.close))}}
+    )
     DisposableEffect(doc) {
         val current=doc
         onDispose { if(current!=null) CoroutineScope(Dispatchers.IO).launch { current.close() } }
