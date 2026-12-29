@@ -5,3 +5,4 @@
 -keep class com.foobnix.libmobi.LibMobi { *; }
 -keep class org.ebookdroid.core.codec.PageTextBox { *; }
 -keep class com.foobnix.ext.NativeTiff** { *; }
+-keep class org.ebookdroid.core.codec.CodecPageInfo { *; }

@@ -21,7 +21,7 @@ public final class DjvuSession implements AutoCloseable {
  }
  public synchronized int pageCount(){return count;}
  private long page(int index)throws IOException{if(document==0||index<0||index>=count)throw new IOException("Invalid DjVu page");long p=DjvuDocument.getPage(document,index);if(p==0)throw new IOException("Cannot open DjVu page");return p;}
- public synchronized RectF bounds(int index)throws IOException{long p=page(index);try{int w=DjvuPage.getWidth(p),h=DjvuPage.getHeight(p);if(w<=0||h<=0)throw new IOException("Invalid DjVu dimensions");return new RectF(0,0,w,h);}finally{DjvuPage.free(p);}}
+ public synchronized RectF bounds(int index)throws IOException{if(document==0||index<0||index>=count)throw new IOException("Invalid DjVu page");org.ebookdroid.core.codec.CodecPageInfo info=new org.ebookdroid.core.codec.CodecPageInfo();int result=DjvuDocument.getPageInfo(document,index,context,info);if(result!=0||info.width<=0||info.height<=0)throw new IOException("Invalid DjVu dimensions");return new RectF(0,0,info.width,info.height);}
  public synchronized Bitmap render(int index,int width,int height,RectF slice)throws IOException{
   if(width<=0||height<=0||(long)width*height>8_000_000L||slice.width()<=0||slice.height()<=0)throw new IOException("Invalid DjVu tile");
   long p=page(index);try{int[] pixels=new int[width*height];if(!DjvuPage.renderPage(p,context,width,height,slice.left,slice.top,slice.width(),slice.height(),pixels,0))throw new IOException("DjVu render failure");return Bitmap.createBitmap(pixels,width,height,Bitmap.Config.ARGB_8888);}finally{DjvuPage.free(p);}
