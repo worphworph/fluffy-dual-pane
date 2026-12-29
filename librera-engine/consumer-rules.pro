@@ -3,3 +3,5 @@
 -keep class org.ebookdroid.droids.djvu.codec.** { *; }
 -keep class com.foobnix.ext.NativeArchive { *; }
 -keep class com.foobnix.libmobi.LibMobi { *; }
+-keep class org.ebookdroid.core.codec.PageTextBox { *; }
+-keep class com.foobnix.ext.NativeTiff** { *; }

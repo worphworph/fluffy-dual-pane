@@ -1,0 +1,3 @@
+// Host declarations matching actual upstream Librera 10.3.1 DjVu JNI; GPL-3.0-or-later.
+package org.ebookdroid.droids.djvu.codec;
+public final class DjvuPage {public static native int getWidth(long pageHandle);public static native int getHeight(long pageHandle);public static native void free(long pageHandle);public static native boolean renderPage(long pageHandle,long contextHandle,int targetWidth,int targetHeight,float pageSliceX,float pageSliceY,float pageSliceWidth,float pageSliceHeight,int[] buffer,int renderMode);public static native java.util.List<org.ebookdroid.core.codec.PageTextBox> getPageText(long docHandle,int pageNo,long contextHandle,String pattern);}

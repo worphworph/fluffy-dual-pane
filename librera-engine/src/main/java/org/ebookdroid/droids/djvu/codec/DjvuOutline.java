@@ -1,0 +1,3 @@
+// Host declarations matching actual upstream Librera 10.3.1 DjVu JNI; GPL-3.0-or-later.
+package org.ebookdroid.droids.djvu.codec;
+public final class DjvuOutline {public static native long open(long docHandle);public static native boolean expConsp(long expr);public static native String getTitle(long expr);public static native String getLink(long expr,long docHandle);public static native long getNext(long expr);public static native long getChild(long expr);}
