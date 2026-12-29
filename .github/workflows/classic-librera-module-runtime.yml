@@ -117,8 +117,8 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      - name: Verify exact updated product unit tests and Kotlin compilation
-        run: ./gradlew --build-cache :app:testDebugUnitTest :app:compileDebugKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      # Exact product 4f96c4bd native build, all unit tests and Kotlin compilation passed
+      # in 52591578971. This final retry is runtime validation, same product blobs/cache.
       - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
         run: |
           python3 - <<'PY'
@@ -134,10 +134,10 @@ jobs:
           q=pan.read_text()
           old="                withFrameNanos { }"
           assert q.count(old)==1
-          q=q.replace(old,"                val frameNanos = withFrameNanos { it }")
+          q=q.replace(old,"                val frameNanos = withFrameNanos { it }\n                val animationMs=android.view.animation.AnimationUtils.currentAnimationTimeMillis()")
           old="                publish(visible.offset())"
           assert q.count(old)==1
-          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", (if(holdActive) "HOLD_FRAME " else "FRAME ") + "$frameNanos ${visible.x} ${visible.y}")')
+          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", (if(holdActive) "HOLD_FRAME " else "FRAME ") + "$frameNanos ${visible.x} ${visible.y} CLOCK $animationMs")')
           pan.write_text(q)
           # Test-only event producer: emulator console input did not emit an Android D-pad
           # event. Feed explicit repeat/down/up KeyEvents through the real activity dispatcher.
@@ -147,6 +147,14 @@ jobs:
           new="    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\n        // Isolated emulator test injection only; no code in product branch.\n        if(event.keyCode==KeyEvent.KEYCODE_F12 || event.keyCode==KeyEvent.KEYCODE_F11) {\n            if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {\n                val h=android.os.Handler(android.os.Looper.getMainLooper())\n                fun runKey(key:Int,at:Long,hold:Long) {\n                    h.postDelayed({\n                        val down=android.os.SystemClock.uptimeMillis()\n                        fun send(action:Int,repeat:Int) {\n                            val ev=KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,key,repeat,0,\n                                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD)\n                            android.util.Log.d(\"PanAcceptance\",\"INJECT ${ev.keyCode} ${ev.action} ${ev.repeatCount}\")\n                            dispatchKeyEvent(ev)\n                        }\n                        send(KeyEvent.ACTION_DOWN,0)\n                        var n=1\n                        var delay=300L\n                        while(delay<hold){\n                            val i=n++\n                            h.postDelayed({send(KeyEvent.ACTION_DOWN,i)},delay)\n                            delay+=75L\n                        }\n                        h.postDelayed({send(KeyEvent.ACTION_UP,0)},hold)\n                    },at)\n                }\n                if(event.keyCode==KeyEvent.KEYCODE_F12)runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,850L)\n                else {\n                    runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,500L)\n                    runKey(KeyEvent.KEYCODE_DPAD_UP,510L,650L)\n                }\n            }\n            return true\n        }\n        return if(oledKeyHandler?.invoke(event)==true) true else super.dispatchKeyEvent(event)\n    }"
           assert body.count(old)==1
           v.write_text(body.replace(old,new))
+          # Test-only bounded diagnostics (no book content, names or paths).
+          for path,replacements in [["librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java",[["if(!LibreraPdfReflow.hasText(original))return false;","if(!LibreraPdfReflow.hasText(original)){android.util.Log.d(\"PageWrapAcceptance\",\"NO_SELECTABLE_TEXT\");return false;}"],["if(html.isEmpty()||html.length()>LIMIT)return false;","if(html.isEmpty()||html.length()>LIMIT){android.util.Log.d(\"PageWrapAcceptance\",\"STRICT_UNSUPPORTED_OR_LIMIT\");return false;}"],["if(!comparable(original).equals(comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString())))return false;","String baselineComparable=comparable(original);String outputComparable=comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString());android.util.Log.d(\"PageWrapAcceptance\",\"TEXT_MATCH=\"+baselineComparable.equals(outputComparable)+\" nativeLength=\"+baselineComparable.length()+\" exportLength=\"+outputComparable.length()+\" images=\"+images.size());if(!baselineComparable.equals(outputComparable))return false;"]]],["app/src/main/java/app/fluffy/ui/viewers/LibreraDoc.kt",[["                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())","                android.util.Log.d(\"PageWrapAcceptance\",\"READY sourcePage=$page slices=${secondary.pageCount()}\")\n                LibreraPageWrapInfo(wrappedToken,secondary.pageCount())"],["            catch(e:Exception){closePageWrapLocked();null}","            catch(e:Exception){android.util.Log.d(\"PageWrapAcceptance\",\"FALLBACK \"+e.javaClass.simpleName);closePageWrapLocked();null}"]]],["librera-engine/src/main/java/app/fluffy/librera/engine/MuPdfSession.java",[["                if(secondary)pageSecondary=session;else primary=session;","                if(secondary){pageSecondary=session;android.util.Log.d(\"PageWrapAcceptance\",\"SECONDARY_OPEN\");}else primary=session;"],["                if(this==primary)primary=null;if(this==pageSecondary)pageSecondary=null;","                if(this==primary)primary=null;if(this==pageSecondary){pageSecondary=null;android.util.Log.d(\"PageWrapAcceptance\",\"SECONDARY_CLOSE\");}"]]]]:
+              p=pathlib.Path(path)
+              s=p.read_text()
+              for old,new in replacements:
+                  assert s.count(old)==1,old
+                  s=s.replace(old,new)
+              p.write_text(s)
           print("ISOLATED_DEBUG_FRAME_LOG_AND_KEYEVENT_INJECTION only; production source untouched")
           PY
       - name: Assemble only debug test candidate and exercise actual manager path
@@ -159,4 +167,4 @@ jobs:
           python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
       - name: Final neutral diagnostic
         if: always()
-        run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true
+        run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I PageWrapAcceptance:D AndroidRuntime:E || true
