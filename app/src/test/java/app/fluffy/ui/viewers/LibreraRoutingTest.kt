@@ -9,12 +9,12 @@ class LibreraRoutingTest {
         assertFalse(AppSettings().enableClassicLibrera)
     }
     @Test fun approvedDocumentFormats() {
-        listOf("a.PDF","b.epub","c.fb2","d.fb2.zip","e.fbz","f.fbd","g.mobi","h.azw","i.azw3","j.azw4","k.pdb","l.prc","m.doc","n.docx","o.odt","p.rtf","q.cbz","r.cbr","s.djvu","t.djv","u.xps","v.oxps","w.txt","x.html","y.htm","z.xhtml").forEach {
+        listOf("a.PDF","b.epub","c.fb2","d.fb2.zip","e.fbz","f.mobi","g.azw3","h.cbz","i.cbr","j.djvu","k.doc","l.docx","m.odt","n.rtf","o.xps").forEach {
             assertTrue(it,LibreraReaderRoute.supports(it))
         }
     }
-    @Test fun unrelatedViewersRetained() {
-        listOf("d.jpg","e.mp4","f.apk","g.zip","h.7z").forEach {
+    @Test fun nativeTextAndUnrelatedViewersRetained() {
+        listOf("a.txt","b.html","c.xhtml","d.jpg","e.mp4","f.apk","g.zip","h.7z").forEach {
             assertFalse(it,LibreraReaderRoute.supports(it))
         }
         assertEquals(LibreraFormat.TEXT,LibreraFormat.ofName("a.txt"))

@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import app.fluffy.librera.engine.LibreraFormat
 
-/** Pure format check, no JNI load. Explicit edit/open-with bypass this normal-open route. */
+/** Pure format check, no JNI load. TXT/HTML retain existing Fluffy editor/viewers. */
 internal object LibreraReaderRoute {
-    fun supports(name: String): Boolean = LibreraFormat.ofName(name) != null
+    fun supports(name: String): Boolean = when (LibreraFormat.ofName(name)) {
+        null, LibreraFormat.TEXT, LibreraFormat.HTML -> false
+        else -> true
+    }
     fun open(context: Context, uri: Uri, displayName: String, originalUri: Uri = uri): Boolean {
         if (!supports(displayName)) return false
         context.startActivity(Intent(context, LibreraViewerActivity::class.java).apply {
