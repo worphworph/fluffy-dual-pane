@@ -227,7 +227,9 @@ def reader_black_ratio():
    i=(y*w+x)*4;black+=max(data[i:i+3])<5;total+=1
  return black/max(1,total)
 def oled_regression():
- manager_settings();toggle("Librera OLED mode");key("KEYCODE_BACK")
+ manager_settings();toggle("Librera OLED mode")
+ root=dump();assert not any(n.get("text") in ("Librera OLED content brightness (%)","Librera OLED pixel shift (px)") for n in root.iter("node")),"Duplicate OLED general settings rows"
+ key("KEYCODE_BACK")
  open_file("librera-neutral.pdf","LibreraViewerActivity")
  key("KEYCODE_DPAD_LEFT");seek("Switch to light")
  # Existing warm Sepia matrix on black text, dimmed from (255,235,184) to (204,188,147).
@@ -274,7 +276,7 @@ def oled_regression():
  # Source blue is also reduced to 80%; original page navigation remains.
  assert color_count((0,0,204),15)>100,"unzoomed next page wrong after OLED wake"
  # Reader-only placement uses the previously tested exact same dialog.
- key("KEYCODE_DPAD_LEFT");tap("More");tap("Librera OLED content brightness (%)");seek("80.0")
+ key("KEYCODE_DPAD_LEFT");tap("More");tap("OLED settings");seek("80.0");seek("Librera OLED pixel shift (px)")
  root=dump();slider=next((n for n in root.iter("node") if "SeekBar" in n.get("class","")),None)
  if slider is None:raise RuntimeError("OLED brightness slider not exposed: "+str(labels(root)))
  tapnode(slider);key("KEYCODE_DPAD_RIGHT")
@@ -284,6 +286,13 @@ def oled_regression():
   if re.fullmatch(r"\d+\.\d",val):numbers.append((int(re.findall(r"\d+",node.get("bounds",""))[1]),float(val)))
  assert numbers,("brightness value missing",labels(root))
  chosen=min(numbers)[1];assert 30<=chosen<=100 and chosen!=80,("slider did not change",chosen)
+ # Explicit D-pad navigation must reach the second slider, not a button or the manager.
+ key("KEYCODE_DPAD_DOWN")
+ root=dump();focused=next((n for n in root.iter("node") if n.get("focused")=="true" and "SeekBar" in n.get("class","")),None)
+ assert focused is not None,("Second OLED slider not focused",labels(root))
+ for _ in range(8):key("KEYCODE_DPAD_RIGHT")
+ root=dump()
+ assert sum(n.get("text","")=="8.0" for n in root.iter("node"))>=2,("Shift slider did not reach8",labels(root))
  tap("Apply")
  expected=round(255*chosen/100)
  time.sleep(.5)
@@ -291,6 +300,14 @@ def oled_regression():
  key("KEYCODE_BACK");wait_activity("MainActivity")
  open_file("librera-neutral-pan.pdf","LibreraViewerActivity");key("KEYCODE_DPAD_LEFT");tap("Switch to light")
  assert color_count((expected,0,0),15)>100,"adjusted OLED luminance not persisted"
+ key("KEYCODE_DPAD_LEFT");tap("More");tap("OLED settings")
+ root=dump();assert sum(n.get("text","")=="8.0" for n in root.iter("node"))>=2,("Shift value not persisted",labels(root))
+ tap("Cancel")
+ key("KEYCODE_DPAD_LEFT");beforeShift=fine_marker()
+ time.sleep(6.5);afterShift=fine_marker()
+ delta=max(abs(beforeShift[0]-afterShift[0]),abs(beforeShift[1]-afterShift[1]))
+ assert 5.5<=delta<=10.5,("Configured 8px shift did not apply",delta,beforeShift,afterShift)
+ print("OLED_CUSTOM_SHIFT_PX",round(delta,2),flush=True)
  key("KEYCODE_BACK");wait_activity("MainActivity")
  manager_settings();toggle("Librera OLED mode");key("KEYCODE_BACK")
  print("FLUFFY_OLED_BRIGHTNESS_CHANGED",chosen,flush=True)
@@ -405,6 +422,7 @@ focus_counter();key("KEYCODE_DPAD_DOWN");check_paint("blue")
 focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER");seek("100%",tries=10)
 tap("More")
 root=dump();ordered=["Reading bookmarks","Table of contents","Find text","Info","Keep colors","Share","Delete"]
+assert not any(n.get("text")=="OLED settings" for n in root.iter("node")),"OLED settings exposed while disabled"
 ys=[]
 for name in ordered:
  n=next((n for n in root.iter("node") if n.get("text")==name),None)

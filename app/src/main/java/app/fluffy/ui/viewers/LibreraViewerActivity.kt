@@ -99,7 +99,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import app.fluffy.R
-import app.fluffy.ui.dialogs.SliderSettingDialog
 import app.fluffy.cache.CacheManager
 import app.fluffy.data.repository.AppSettings
 import app.fluffy.data.repository.SettingsRepository
@@ -166,7 +165,9 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
                     readerColor = mode; prefs.edit().putString("mode",mode.name).apply()
                 }
                 FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange,
-                    onOledBrightnessChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledBrightness", value) } },
+                    onOledSettingsChange = { brightness, shift -> viewerScope.launch {
+                        settings.updateSettings { it.copy(libreraOledBrightness=brightness,libreraOledShift=shift) }
+                    } },
                     readerResumed = readerResumed, setOledKeyHandler = { oledKeyHandler = it }, onClose = { finish() })
             }
         }
@@ -226,7 +227,7 @@ private fun FullscreenLibreraViewer(
     io: SafIo,
     appSettings: AppSettings,
     onColorModeChange: (PdfColorMode) -> Unit,
-    onOledBrightnessChange: (Float) -> Unit,
+    onOledSettingsChange: (Float,Float) -> Unit,
     readerResumed: Boolean,
     setOledKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
@@ -378,6 +379,7 @@ private fun FullscreenLibreraViewer(
     val oledEnabled = appSettings.enableLibreraOled
     val oled = remember(uri) { LibreraOledSession() }
     val oledBrightness = LibreraOledPolicy.brightness(appSettings.libreraOledBrightness)
+    val oledShiftAmplitude = LibreraOledPolicy.shiftAmplitude(appSettings.libreraOledShift)
     val initialDarkMode = oledEnabled || appIsDarkTheme(appSettings)
     var pdfDarkMode by remember { mutableStateOf(initialDarkMode) }
     val colorMode = appSettings.pdfColorMode
@@ -395,7 +397,8 @@ private fun FullscreenLibreraViewer(
         delay(LibreraOledPolicy.BLACK_IDLE_MS - LibreraOledPolicy.TOOLBAR_IDLE_MS)
         oled.applyIdle(LibreraOledPolicy.BLACK_IDLE_MS)
     }
-    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.blackout) {
+    LaunchedEffect(oledShiftAmplitude) { oled.resetShift() }
+    LaunchedEffect(oledEnabled, readerResumed, oledDialogOpen, oled.blackout,oledShiftAmplitude) {
         if (!oledEnabled) { oled.resetShift(); return@LaunchedEffect }
         if (!readerResumed || oledDialogOpen || oled.blackout) return@LaunchedEffect
         while (true) { delay(LibreraOledPolicy.SHIFT_MS); oled.advanceShift() }
@@ -556,7 +559,7 @@ private fun FullscreenLibreraViewer(
                                 }
                                 if(active?.isTextReflowable==true || pdfTextAvailable)
                                     LibreraMenuItem(Icons.Filled.List,R.string.librera_text_reflow,close,!layoutBusy) { readerMenu=LibreraMenu.REFLOW }
-                                if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
+                                if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.librera_oled_settings,close) { readerMenu=LibreraMenu.OLED_SETTINGS }
                             },
                             onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
                         )
@@ -572,14 +575,14 @@ private fun FullscreenLibreraViewer(
                 .background(if (oledEnabled) ComposeColor.Black else MaterialTheme.colorScheme.surfaceContainerLowest),
             contentAlignment = Alignment.Center
         ) {
-            // Reserve a symmetric two-pixel inset at the display layer only; pixel shifts never
+            // Reserve the selected symmetric device-pixel inset at the display layer only; shifts never
             // change viewport measurements, zoom, page layout or native render requests.
             val oledShift = if (oledEnabled) Modifier.graphicsLayer {
-                val inset = LibreraOledPolicy.MAX_SHIFT_PX * 2f
+                val inset = oledShiftAmplitude * 2f
                 scaleX = if (size.width > inset) (size.width - inset) / size.width else 1f
                 scaleY = if (size.height > inset) (size.height - inset) / size.height else 1f
-                translationX = if (size.width > inset) oled.shiftX.toFloat() else 0f
-                translationY = if (size.height > inset) oled.shiftY.toFloat() else 0f
+                translationX = if (size.width > inset) oled.shiftX(oledShiftAmplitude).toFloat() else 0f
+                translationY = if (size.height > inset) oled.shiftY(oledShiftAmplitude).toFloat() else 0f
             } else Modifier
             if(layoutBusy) CircularWavyProgressIndicator()
             else HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize().then(oledShift), beyondViewportPageCount = if (zoomMode) 1 else 0) { page ->
@@ -811,12 +814,11 @@ private fun FullscreenLibreraViewer(
                 onDismiss = closeReaderMenu,
                 onApply = { enabled, size -> closeReaderMenu(); changeTextLayout(enabled,size) }
             )
-            LibreraMenu.OLED_BRIGHTNESS -> SliderSettingDialog(
-                title = stringResource(R.string.setting_librera_oled_brightness),
-                currentValue = appSettings.libreraOledBrightness,
-                min = 30f, max = 100f, step = 5f,
+            LibreraMenu.OLED_SETTINGS -> LibreraOledSettingsDialog(
+                brightness = appSettings.libreraOledBrightness,
+                shift = appSettings.libreraOledShift,
                 onDismiss = closeReaderMenu,
-                onValueSelected = { value -> onOledBrightnessChange(value); closeReaderMenu() }
+                onApply = { brightness,shift -> onOledSettingsChange(brightness,shift);closeReaderMenu() }
             )
             null -> Unit
         }

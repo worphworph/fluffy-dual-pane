@@ -82,7 +82,18 @@ fun SliderSettingDialog(
             }
         }
     ) {
-        Column {
+        SliderSettingContent(sliderValue, min, max, step, onValueChange = { sliderValue = it })
+    }
+}
+
+/** Reuse the exact slider card, track colours, value display and min/max labels. */
+@Composable
+internal fun SliderSettingContent(
+    sliderValue:Float, min:Float,max:Float,step:Float,
+    sliderModifier:Modifier=Modifier,
+    onValueChange:(Float)->Unit
+) {
+    Column {
             // Value display
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -107,10 +118,11 @@ fun SliderSettingDialog(
             Spacer(modifier = Modifier.height(24.dp))
 
             Slider(
+                modifier = sliderModifier,
                 value = sliderValue,
                 onValueChange = {
                     val steps = ((it - min) / step).roundToInt()
-                    sliderValue = (min + (steps * step)).coerceIn(min, max)
+                    onValueChange((min + (steps * step)).coerceIn(min, max))
                 },
                 valueRange = min..max,
                 steps = (((max - min) / step).roundToInt() - 1).coerceAtLeast(0),
@@ -138,7 +150,6 @@ fun SliderSettingDialog(
                 )
             }
         }
-    }
 }
 
 // Updated DropdownSettingDialog using SelectionDialog

@@ -132,9 +132,9 @@ jobs:
           print("ISOLATED_DEBUG_TIMERS toolbar=5000ms, shift=6000ms, blackout=30000ms; production source untouched")
           pan=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPanMotion.kt")
           q=pan.read_text()
-          old="                withFrameNanos { }"
-          assert q.count(old)==2
-          q=q.replace(old,"                val frameNanos = withFrameNanos { it }")
+          for old,new in [("                withFrameNanos { }","                val frameNanos = withFrameNanos { it }"),("                    withFrameNanos {}","                    val frameNanos = withFrameNanos { it }")]:
+              assert q.count(old)==1,old
+              q=q.replace(old,new)
           old="                publish(Offset(tapScroller.currX.toFloat(), tapScroller.currY.toFloat()))"
           assert q.count(old)==1
           q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", "FRAME $frameNanos ${tapScroller.currX} ${tapScroller.currY}")')

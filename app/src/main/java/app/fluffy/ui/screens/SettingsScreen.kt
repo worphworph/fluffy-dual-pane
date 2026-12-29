@@ -134,7 +134,7 @@ fun SettingsScreen(vm: SettingsViewModel) {
             val grouped = schema.groupedByCategory()
 
             for (category in categories) {
-                val fields = grouped[category].orEmpty()
+                val fields = grouped[category].orEmpty().filterNot { it.name == "libreraOledBrightness" || it.name == "libreraOledShift" }
                 if (fields.isEmpty()) continue
 
                 item(span = { GridItemSpan(maxLineSpan) }) {

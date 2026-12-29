@@ -9,6 +9,7 @@ class LibreraOledPolicyTest {
     @Test fun optInAndBrightnessDefaults() {
         assertFalse(AppSettings().enableLibreraOled)
         assertEquals(80f, AppSettings().libreraOledBrightness, 0f)
+        assertEquals(2f, AppSettings().libreraOledShift, 0f)
         assertEquals(.8f, LibreraOledPolicy.brightness(80f), .001f)
         assertEquals(.3f, LibreraOledPolicy.brightness(10f), .001f)
         assertEquals(1f, LibreraOledPolicy.brightness(150f), .001f)
@@ -38,5 +39,19 @@ class LibreraOledPolicyTest {
         }
         assertEquals(9,points.size)
         assertEquals(0 to 0,LibreraOledPolicy.shift(index))
+    }
+    @Test fun adjustableShiftCycleKeepsDefaultAndBounds() {
+        assertEquals(2 to 0,LibreraOledPolicy.shift(1))
+        assertEquals(1,LibreraOledPolicy.shiftAmplitude(-1f))
+        assertEquals(8,LibreraOledPolicy.shiftAmplitude(100f))
+        assertEquals(2,LibreraOledPolicy.shiftAmplitude(Float.NaN))
+        for(a in 1..8) {
+            val points=(0 until 9).map{LibreraOledPolicy.shift(it,a)}
+            assertEquals(9,points.toSet().size)
+            assertEquals(a to 0,points[1])
+            assertEquals(-a to -a,points[6])
+            assertTrue(points.all{kotlin.math.abs(it.first)<=a&&kotlin.math.abs(it.second)<=a})
+            assertEquals(0 to 0,LibreraOledPolicy.shift(9,a))
+        }
     }
 }
