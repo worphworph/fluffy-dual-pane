@@ -67,6 +67,7 @@ jobs:
           python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_more.py
           c44 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.djvu
+          python3 test-fixtures/classic-librera-module-runtime/prepare_aliases.py
           rm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'

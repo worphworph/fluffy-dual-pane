@@ -17,7 +17,7 @@ public final class MainActivity extends Activity{
     Bitmap bitmap=session.render(0,800,600,matrix);require(nonwhite(bitmap)>20,"blank "+f.getName());show(bitmap);
     if(marker!=null)require(session.text(0).contains(marker),"missing text "+f.getName());
     if(outline)require(!session.outline().isEmpty(),"empty resolved outline "+f.getName());
-    if(f.getName().equals("neutral.xps"))require((bitmap.getPixel(200,200)&0xffffff)==0xff0000,"XPS red paint at expected location");
+    if(f.getName().equals("neutral.xps")||f.getName().equals("neutral.oxps"))require((bitmap.getPixel(200,200)&0xffffff)==0xff0000,"XPS red paint at expected location");
     if(f.getName().equals("neutral.pdf")){require(session.pageCount()==2,"PDF count");Bitmap second=session.render(1,800,600,matrix);require((second.getPixel(200,350)&0xffffff)==0x0000ff,"PDF page2 blue");second.recycle();}
     Log.i("ModuleSmoke","MODULE_PASS "+f.getName()+" pages="+session.pageCount()+" nonwhite="+nonwhite(bitmap));
     state("reading");
@@ -39,8 +39,17 @@ public final class MainActivity extends Activity{
  }
  try(DjvuSession djvu=DjvuSession.open(asset("neutral.djvu"))){require(djvu.pageCount()==1,"djvu count");RectF dim=djvu.bounds(0);require(dim.width()>0&&dim.height()>0,"djvu dimensions");Bitmap bitmap=djvu.render(0,128,128,new RectF(0,0,1,1));require(nonwhite(bitmap)>20,"djvu blank");show(bitmap);Log.i("ModuleSmoke","MODULE_PASS djvu "+dim.width()+"x"+dim.height());}
  renderBook(asset("neutral.xps"),false,null,false);
+ renderBook(asset("neutral.oxps"),false,null,false);
  renderBook(asset("neutral.txt"),true,"NEUTRAL",false);
  renderBook(asset("neutral.html"),true,"NEUTRAL",false);
+ renderBook(asset("neutral.htm"),true,"NEUTRAL",false);
+ renderBook(asset("neutral.xhtml"),true,"NEUTRAL",false);
+ for(String n:new String[]{"neutral.fbd","neutral.fbz","neutral.azw","neutral.azw3","neutral.azw4","neutral.pdb","neutral.prc"}){
+  File ws=new File(getCacheDir(),"alias-"+n);require(ws.mkdirs()||ws.isDirectory(),"alias workspace");File converted=LibreraConverters.toEpub(asset(n),LibreraFormat.extension(n),new File(ws,"converted.epub"));renderBook(converted,true,n.endsWith(".fbd")||n.endsWith(".fbz")?"NEUTRAL":null,false);Log.i("ModuleSmoke","ALIAS_PASS "+n);
+ }
+ try(DjvuSession djvu=DjvuSession.open(asset("neutral.djv"))){RectF dim=djvu.bounds(0);require(dim.width()>0&&dim.height()>0,"DJV dimensions");Bitmap bmp=djvu.render(0,128,128,new RectF(0,0,1,1));require(nonwhite(bmp)>20,"DJV blank");bmp.recycle();Log.i("ModuleSmoke","ALIAS_PASS neutral.djv");}
+ for(String n:new String[]{"a.pdf","a.epub","a.fb2","a.fbd","a.fb2.zip","a.fbz","a.mobi","a.azw","a.azw3","a.azw4","a.pdb","a.prc","a.doc","a.docx","a.odt","a.rtf","a.cbz","a.cbr","a.djvu","a.djv","a.xps","a.oxps","a.txt","a.html","a.htm","a.xhtml"})require(LibreraFormat.ofName(n)!=null,"unrecognized alias "+n);
+ Log.i("ModuleSmoke","ALL_26_EXTENSIONS_RECOGNIZED");
  state("allClosed");Log.i("ModuleSmoke","MODULE_ALL_PASS");
  }catch(Throwable e){Log.e("ModuleSmoke","SMOKE_FAIL",e);}},"isolated-module-test").start();}
 }

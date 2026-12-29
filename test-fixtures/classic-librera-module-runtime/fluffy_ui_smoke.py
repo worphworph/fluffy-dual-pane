@@ -113,7 +113,11 @@ def memory(tag):
    foff=int(m.group(3),16);length=int(m.group(2),16)-int(m.group(1),16)
    for lib,(lo,hi) in ranges.items():
     if foff>=lo and foff<hi and foff+length>lo:found.add(lib)
- print("FLUFFY_MEMORY",tag,"pid",pid,"native",sorted(found),"memory",lines[-4:],flush=True)
+ categories=[l.strip() for l in mem.splitlines() if re.match(r"\s*(Native Heap|Dalvik Heap|Graphics|Java Heap|Code|Private Other|System):?\s",l)]
+ workspace=shell("run-as",PKG,"ls","cache")
+ active_ws=[x for x in workspace.splitlines() if x.startswith("librera-session-")]
+ print("FLUFFY_MEMORY",tag,"pid",pid,"native",sorted(found),"memory",lines[-4:],"categories",categories,"workspaces",len(active_ws),flush=True)
+ if tag.startswith("afterClose"):assert not active_ws,"reader workspace retained after close"
  return found
 call("install","-r",str(APK),timeout=60)
 print("FLUFFY_TEST_PACKAGE",shell("pm","path",PKG),flush=True)
@@ -149,6 +153,14 @@ assert ys==sorted(ys),("overflow order",ys)
 print("FLUFFY_MENU_ORDER_PASS",ordered,flush=True)
 key("KEYCODE_BACK")
 key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClose")
+# Repeat actual opens/zoom/closes in same process; no artificial GC, measure natural settling.
+for cycle in range(1,4):
+ open_file("librera-neutral.pdf","LibreraViewerActivity");check_paint("red");focus_counter()
+ key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER");seek("100%",tries=10)
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterCloseCycle"+str(cycle))
+start_wait=time.monotonic()
+for seconds in (30,60,120):
+ time.sleep(max(0,seconds-(time.monotonic()-start_wait)));memory("afterCloseSettled"+str(seconds)+"s")
 open_file("librera-neutral.epub","LibreraViewerActivity")
 seek("/ 2",tries=15)
 tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")
