@@ -1,4 +1,4 @@
-plugins { id("com.android.library") version "9.3.0" }
+plugins { id("com.android.library") }
 android {
     namespace = "app.fluffy.librera.engine"
     compileSdk = 37
