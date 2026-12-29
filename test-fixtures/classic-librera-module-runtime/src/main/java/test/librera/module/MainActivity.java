@@ -9,7 +9,7 @@ public final class MainActivity extends Activity{
  int maps()throws Exception{int n=0;for(String l:Files.readAllLines(java.nio.file.Path.of("/proc/self/maps")))if(l.matches(".*lib(mupdf|archive|mobi|djvu|tiff)\\.so.*"))n++;return n;}
  void state(String tag)throws Exception{Log.i("ModuleSmoke","STATE "+tag+" nativeMaps="+maps()+" pssKiB="+Debug.getPss());}
  void show(Bitmap b){runOnUiThread(()->view.setImageBitmap(b));}
- int nonwhite(Bitmap b){int n=0;for(int y=0;y<b.getHeight();y+=2)for(int x=0;x<b.getWidth();x+=2){int c=b.getPixel(x,y)&0xffffff;if(c<0xebebeb)n++;}return n;}
+ int nonwhite(Bitmap b){int n=0;for(int y=0;y<b.getHeight();y+=2)for(int x=0;x<b.getWidth();x+=2){int c=b.getPixel(x,y)&0xffffff;if(((c>>16)&255)<235||((c>>8)&255)<235||(c&255)<235)n++;}return n;}
  void renderBook(File f,boolean reflow,String marker,boolean outline)throws Exception{
   File accel=new File(getCacheDir(),"test.accel");accel.delete();
   try(MuPdfSession session=MuPdfSession.open(f,accel,reflow,800,600,24,"","")){
@@ -17,6 +17,7 @@ public final class MainActivity extends Activity{
     Bitmap bitmap=session.render(0,800,600,matrix);require(nonwhite(bitmap)>20,"blank "+f.getName());show(bitmap);
     if(marker!=null)require(session.text(0).contains(marker),"missing text "+f.getName());
     if(outline)require(!session.outline().isEmpty(),"empty resolved outline "+f.getName());
+    if(f.getName().equals("neutral.xps"))require((bitmap.getPixel(200,200)&0xffffff)==0xff0000,"XPS red paint at expected location");
     if(f.getName().equals("neutral.pdf")){require(session.pageCount()==2,"PDF count");Bitmap second=session.render(1,800,600,matrix);require((second.getPixel(200,350)&0xffffff)==0x0000ff,"PDF page2 blue");second.recycle();}
     Log.i("ModuleSmoke","MODULE_PASS "+f.getName()+" pages="+session.pageCount()+" nonwhite="+nonwhite(bitmap));
     state("reading");
