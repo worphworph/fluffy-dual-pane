@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -349,6 +350,7 @@ private fun FullscreenLibreraViewer(
     var panDown: ((Boolean) -> Unit)? by remember { mutableStateOf(null) }
 
     var releasePan: ((Int,Int) -> Unit)? by remember { mutableStateOf(null) }
+    var cancelPan: (() -> Unit)? by remember { mutableStateOf(null) }
     val counterFocus = remember { FocusRequester() }
     val editorFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -477,7 +479,7 @@ private fun FullscreenLibreraViewer(
                             Row(
                                 modifier = Modifier
                                     .focusRequester(counterFocus)
-                                    .onFocusChanged { counterFocused = it.isFocused }
+                                    .onFocusChanged { counterFocused = it.isFocused; if(!it.isFocused)cancelPan?.invoke() }
                                     .focusProperties {
                                         up = FocusRequester.Cancel
                                         down = FocusRequester.Cancel
@@ -718,6 +720,7 @@ private fun FullscreenLibreraViewer(
                             panUp = { repeat -> panBy(0, panStep,repeat) }
                             panDown = { repeat -> panBy(0, -panStep,repeat) }
                             releasePan = { dx,dy -> panMotion.release(dx,dy) }
+                            cancelPan = { panMotion.stop() }
                         }
                     }
 
@@ -728,16 +731,18 @@ private fun FullscreenLibreraViewer(
                     // Limit adjacent-page prefetch to modest bitmaps; avoid excessive RAM at high zoom.
                     val wholePage = knownAspect && fullPixels <= (if (current) 8_000_000L else 3_000_000L)
                     val activeZoom = zoomed && (current || wholePage)
-                    val visibleRequest = if (activeZoom && !scaleAnim.isRunning && knownAspect) {
-                        // Snap render positions to a moderate grid so a continuous pan does
-                        // not cancel the render on every animation frame.
+                    // Whole-page tiles need no position read in composition. Partial tiles
+                    // observe only quantized anchor changes; per-frame translation stays in draw.
+                    val bufferedAnchor by remember(vw,vh,offsetAnim) { derivedStateOf {
                         val stepX = (vw / 8f).coerceAtLeast(1f)
                         val stepY = (vh / 8f).coerceAtLeast(1f)
-                        val anchor = Offset(
+                        Offset(
                             (offsetAnim.value.x / stepX).roundToInt() * stepX,
                             (offsetAnim.value.y / stepY).roundToInt() * stepY
                         )
-                        LibreraViewportRequest(page, vw, vh, scaleAnim.value, if (wholePage) Offset.Zero else anchor, wholePage)
+                    } }
+                    val visibleRequest = if (activeZoom && !scaleAnim.isRunning && knownAspect) {
+                        LibreraViewportRequest(page, vw, vh, scaleAnim.value, if (wholePage) Offset.Zero else bufferedAnchor, wholePage)
                     } else null
                     var sharpTile by remember(doc, page) { mutableStateOf<Pair<LibreraViewportRequest, LibreraViewportTile>?>(null) }
                     LaunchedEffect(doc, visibleRequest, activeZoom) {

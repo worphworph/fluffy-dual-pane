@@ -52,79 +52,85 @@ internal object LibreraPanTarget {
  */
 internal class LibreraPanMotion(context: Context, private val scope: CoroutineScope) {
     private val tapScroller = Scroller(context, android.view.animation.AccelerateDecelerateInterpolator())
-    // Android's same Scroller for held keys, linear segments keep speed continuous;
-    // incoming repeated key events refresh intent, never restart the active segment.
     private val holdScroller = Scroller(context, android.view.animation.LinearInterpolator())
     private var pending: LibreraPanPoint? = null
     private var frameJob: Job? = null
-    private var held: LibreraPanPoint? = null
-    private var lastRepeatMs = 0L
-    private var holdBounds = LibreraPanBounds(0,0)
-    private val holdSegmentMs=120
-    private val repeatTimeoutMs=300L
+    private var pressed: LibreraPanPoint? = null
+    private var holdActive = false
+    private var pressedBounds = LibreraPanBounds(0,0)
+    // Same held velocity as Dual19, but one uninterrupted linear path to the real edge.
+    private val stepDurationMs=120
 
-    fun move(currentOffset: Offset, dx: Int, dy: Int, bounds: LibreraPanBounds,
-             repeated:Boolean=false, publish: suspend (Offset) -> Unit) {
-        val current = LibreraPanPoint.from(currentOffset)
+    private fun startHeld(from:LibreraPanPoint):Boolean {
+        val direction=pressed?:return false
+        val target=LibreraPanPoint(
+            when { direction.x>0->pressedBounds.x;direction.x<0->-pressedBounds.x;else->from.x },
+            when { direction.y>0->pressedBounds.y;direction.y<0->-pressedBounds.y;else->from.y }
+        )
+        val distance=maxOf(abs(target.x-from.x),abs(target.y-from.y))
+        if(distance==0)return false
+        val step=maxOf(abs(direction.x),abs(direction.y)).coerceAtLeast(1)
+        val duration=(distance.toLong()*stepDurationMs/step).coerceIn(1L,Int.MAX_VALUE.toLong()).toInt()
+        holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,duration)
+        holdActive=true
+        pending=null
+        return true
+    }
+
+    fun move(currentOffset: Offset, dx:Int, dy:Int, bounds:LibreraPanBounds,
+             repeated:Boolean=false,publish:suspend(Offset)->Unit) {
+        val current=LibreraPanPoint.from(currentOffset)
+        val direction=LibreraPanPoint(dx,dy)
         if(repeated) {
-            val direction=LibreraPanPoint(dx,dy)
-            lastRepeatMs=android.os.SystemClock.uptimeMillis()
-            holdBounds=bounds
-            if(held==direction && frameJob?.isActive==true)return
+            // KeyDown/KeyUp, not remote repeat cadence, are the lifetime of a hold.
+            // A same-direction repeat must never restart, stretch or interrupt motion.
+            if(pressed==direction)return
             stop()
-            held=direction
-            holdBounds=bounds
-            lastRepeatMs=android.os.SystemClock.uptimeMillis()
-            fun segment(from:LibreraPanPoint):Boolean {
-                val target=holdBounds.clamp(LibreraPanPoint(from.x+direction.x,from.y+direction.y))
-                if(target==from)return false
-                holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,holdSegmentMs)
-                return true
-            }
-            if(!segment(current)){held=null;return}
-            frameJob=scope.launch {
-                while(held==direction) {
-                    withFrameNanos {}
-                    if(android.os.SystemClock.uptimeMillis()-lastRepeatMs>repeatTimeoutMs)break
-                    if(!holdScroller.computeScrollOffset())break
-                    val actual=LibreraPanPoint(holdScroller.currX,holdScroller.currY)
-                    publish(actual.offset())
-                    if(holdScroller.isFinished&&!segment(actual))break
-                }
-                held=null
-            }
+            pressed=direction;pressedBounds=bounds
+            if(startHeld(current))runFrames(publish)
             return
         }
-        if(held!=null)stop()
-        val target = LibreraPanTarget.next(current, if (tapScroller.isFinished) null else pending, dx, dy, bounds)
-        if (target == current) { stop(); return }
-        pending = target
-        // Independent taps retain original Scroller response. Hardware repeats use
-        // the continuous lane above, not a succession of restarted easing curves.
-        tapScroller.startScroll(current.x, current.y, target.x - current.x, target.y - current.y)
-        if (frameJob?.isActive == true) return
-        frameJob = scope.launch {
-            while (true) {
+        if(holdActive)stop()
+        pressed=direction;pressedBounds=bounds
+        val target=LibreraPanTarget.next(current,if(tapScroller.isFinished)null else pending,dx,dy,bounds)
+        if(target==current){stop();return}
+        pending=target
+        // Short independent taps retain the exact Dual19 easing/displacement.
+        tapScroller.startScroll(current.x,current.y,target.x-current.x,target.y-current.y)
+        runFrames(publish)
+    }
+
+    private fun runFrames(publish:suspend(Offset)->Unit) {
+        if(frameJob?.isActive==true)return
+        frameJob=scope.launch {
+            while(true) {
                 withFrameNanos { }
-                if (!tapScroller.computeScrollOffset()) break
-                publish(Offset(tapScroller.currX.toFloat(), tapScroller.currY.toFloat()))
-                if (tapScroller.isFinished) break
+                val scroller=if(holdActive)holdScroller else tapScroller
+                if(!scroller.computeScrollOffset())break
+                val visible=LibreraPanPoint(scroller.currX,scroller.currY)
+                publish(visible.offset())
+                if(scroller.isFinished) {
+                    // A still-held initial key continues immediately after the tap;
+                    // don't wait for the OS's delayed first repeat.
+                    if(!holdActive && pressed!=null && startHeld(visible))continue
+                    break
+                }
             }
-            pending = null
+            pending=null;holdActive=false
         }
     }
 
     fun release(dx:Int,dy:Int) {
-        val direction=held?:return
-        if(Integer.signum(direction.x)==Integer.signum(dx)&&Integer.signum(direction.y)==Integer.signum(dy))stop()
+        val direction=pressed?:return
+        if(Integer.signum(direction.x)!=Integer.signum(dx)||Integer.signum(direction.y)!=Integer.signum(dy))return
+        pressed=null
+        // Released short taps settle normally; a genuine continuous hold stops immediately.
+        if(holdActive)stop()
     }
 
     fun stop() {
-        frameJob?.cancel()
-        frameJob = null
-        tapScroller.forceFinished(true)
-        holdScroller.forceFinished(true)
-        pending = null
-        held=null
+        frameJob?.cancel();frameJob=null
+        tapScroller.forceFinished(true);holdScroller.forceFinished(true)
+        pending=null;pressed=null;holdActive=false
     }
 }
