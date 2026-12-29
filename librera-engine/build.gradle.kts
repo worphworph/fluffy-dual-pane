@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins { id("com.android.library") }
 android {
     namespace = "app.fluffy.librera.engine"
@@ -9,11 +11,11 @@ dependencies { implementation("net.lingala.zip4j:zip4j:2.11.6") }
 
 fun checkNativeDigest(a: File,b: File): Boolean {
     fun digest(f: File): ByteArray {
-        val md=java.security.MessageDigest.getInstance("SHA-256")
+        val md=MessageDigest.getInstance("SHA-256")
         f.inputStream().use { stream -> val buf=ByteArray(65536); while(true) { val n=stream.read(buf); if(n<0) break; md.update(buf,0,n) } }
         return md.digest()
     }
-    return java.security.MessageDigest.isEqual(digest(a),digest(b))
+    return MessageDigest.isEqual(digest(a),digest(b))
 }
 
 val validateLibreraNative = tasks.register("validateLibreraNative") {
