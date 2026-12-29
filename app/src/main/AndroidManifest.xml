@@ -234,6 +234,13 @@
         </activity>
 
         <activity
+            android:name=".ui.viewers.LibreraViewerActivity"
+            android:configChanges="orientation|screenSize"
+            android:label="@string/setting_classic_librera"
+            android:exported="false"
+            android:theme="@style/Theme.Fluffy" />
+
+        <activity
             android:name=".ui.viewers.PdfViewerActivity"
             android:configChanges="orientation|screenSize"
             android:label="PDF Viewer"

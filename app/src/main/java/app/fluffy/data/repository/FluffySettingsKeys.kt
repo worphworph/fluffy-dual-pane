@@ -24,6 +24,8 @@ object FluffySettingsKeys {
     const val SETTING_REMOTE_DOWNLOAD_DESCRIPTION = "fluffy.settings.setting_remote_download_desc"
     const val SETTING_EXTRACT_INTO_SUBFOLDER = "fluffy.settings.setting_extract_into_subfolder"
     const val SETTING_OLED_BLACK = "fluffy.settings.setting_oled_black"
+    const val SETTING_CLASSIC_LIBRERA = "fluffy.settings.enable_classic_librera"
+    const val SETTING_CLASSIC_LIBRERA_DESCRIPTION = "fluffy.settings.enable_classic_librera_desc"
     const val SETTING_PREFER_BUILTIN_VIEWERS = "fluffy.settings.setting_prefer_builtin_viewers"
     const val SETTING_PREFER_CR_MIME = "fluffy.settings.setting_prefer_cr_mime"
     const val SETTING_SHOW_FILE_COUNT = "fluffy.settings.setting_show_file_count"

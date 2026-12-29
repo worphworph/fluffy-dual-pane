@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Fluffy"
 include(":app")
+include(":librera-engine")
