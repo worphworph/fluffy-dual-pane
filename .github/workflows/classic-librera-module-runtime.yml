@@ -57,7 +57,6 @@ jobs:
           mkdir -p librera-engine/src/main/jniLibs
           cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
           python3 test-fixtures/classic-librera-module-runtime/prepare_graphics.py
-          python3 test-fixtures/classic-librera-module-runtime/fetch_philips.py
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'
         with:

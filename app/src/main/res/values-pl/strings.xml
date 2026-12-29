@@ -460,4 +460,5 @@
     <string name="librera_reflow_mode_page">Bieżąca strona</string>
     <string name="librera_page_wrap_description">Zawijaj tylko bieżącą stronę źródłową i przewijaj ją pionowo. Oryginalna numeracja, zakładki i spis treści pozostają bez zmian.</string>
     <string name="librera_page_wrap_fallback">Oryginalny układ: tej strony nie można zawinąć bez utraty treści.</string>
+    <string name="librera_scroll_speed">Szybkość przewijania</string>
 </resources>

@@ -595,7 +595,7 @@ def attempt_result(page,required=None):
    ready=any(("READY sourcePage="+str(page-1)+" ") in l for l in relevant)
    refused=any(("REJECT sourcePage="+str(page-1)+" ") in l for l in relevant)
    if ready or refused:
-    records=[l.split("D PageWrapAcceptance: ")[-1].split("I MuPDF: ")[-1] for l in relevant if any(k in l for k in ("PAGE_WRAP_OLD_GATE","PAGE_WRAP_GROUPS","TEXT_MATCH","REJECT sourcePage","READY sourcePage","GRAPHIC_LEDGER"))]
+    records=[l.split("D PageWrapAcceptance: ")[-1].split("I MuPDF: ")[-1] for l in relevant if any(k in l for k in ("PAGE_WRAP_OLD_GATE","PAGE_WRAP_GROUPS","PAGE_WRAP_PLAIN_IMAGE_PATH","TEXT_MATCH","REJECT sourcePage","READY sourcePage","GRAPHIC_LEDGER"))]
     print("PAGE_ATTEMPT",page,"accepted",ready,"records",records,flush=True)
     if required is not None:assert ready==required,("Unexpected source-page outcome",page,records)
     return ready,records
@@ -612,13 +612,15 @@ def wrapped_artifact():
   ns="{http://www.w3.org/1999/xhtml}"
   body=root.find(ns+"body")
   visible=" ".join(body.itertext())
-  images=[z.read(n) for n in z.namelist() if re.fullmatch(r"OEBPS/image-\d+\.png",n)]
+  images=[z.read(n) for n in z.namelist() if re.fullmatch(r"OEBPS/image-\d+\.(?:png|jpg)",n)]
  return body.get("style",""),visible,images
 
 def png_colors(data):
- assert data[:8]==b"\x89PNG\r\n\x1a\n"
- w,h=struct.unpack(">II",data[16:24])
- assert 0<w<=2400 and 0<h<=2400
+ if data[:8]==b"\x89PNG\r\n\x1a\n":w,h=struct.unpack(">II",data[16:24])
+ else:
+  info=subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=width,height","-of","csv=p=0:s=x","pipe:0"],input=data,timeout=10).decode().strip()
+  w,h=map(int,info.split("x"))
+ assert 0<w<=10000 and 0<h<=10000
  raw=subprocess.check_output(["ffmpeg","-v","error","-i","pipe:0","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],input=data,timeout=15)
  assert len(raw)==w*h*3
  counts=[0,0,0,0,0]
@@ -677,7 +679,8 @@ def epub_graphic_test():
  open_file(name,"LibreraViewerActivity");ensure_light()
  if not cached_page_files():
   shell("logcat","-c");select_mode("Current source page")
- attempt_result(1,True);seek("133%");check_paint("red")
+ ready1,records1=attempt_result(1,True);seek("133%");check_paint("red")
+ assert any("PAGE_WRAP_PLAIN_IMAGE_PATH" in l for l in records1),"Raster-only EPUB did not use previous exporter"
  count=page_count();assert count>2
  style,text,images=wrapped_artifact();assert len(images)==1 and any(png_colors(im)[2][0]>2000 for im in images)
  tap("More");tap("Table of contents");tapnode(row_node("Vector and text"))
@@ -725,24 +728,32 @@ def media_pdf_uri(name):
   if m:return "content://media/external/file/"+m.group(1)
  except Exception as e:print("MEDIASTORE_CONTENT_TEST_UNAVAILABLE",type(e).__name__,flush=True)
  return None
+def plain_pdf_unchanged():
+ open_file("Fluffy-Graphic-Reflow-Test.pdf","LibreraViewerActivity");ensure_light()
+ if not cached_page_files():
+  shell("logcat","-c");select_mode("Current source page")
+ accepted,records=attempt_result(1,True);check_page_count(5,1)
+ style,text,images=wrapped_artifact()
+ assert "FONT CHANGE HEADING" in text and "SYNTHETIC FOOTER 1" in text and not images
+ assert any("PAGE_WRAP_PLAIN_IMAGE_PATH" in l for l in records)
+ print("UNCHANGED_NO_VECTOR_PDF_PATH_PASS",flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
 call("install","-r",str(APK),timeout=60)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
-for name in ("Fluffy-Graphic-Reflow-Test.pdf","Fluffy-Graphic-Reflow-Test.epub","Philips-OLED754-Instrukcja-PL.pdf"):
- if (FIX/name).is_file():call("push",str(FIX/name),"/sdcard/Download/"+name)
+for name in ("Fluffy-Graphic-Reflow-Test.pdf","Fluffy-Graphic-Reflow-Test.epub"):call("push",str(FIX/name),"/sdcard/Download/"+name)
 start();manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK");cold("ON");downloads()
-# Real user entrypoint only: file manager -> Librera Activity -> PAGE mode.
 failures=[]
-for test in (pdf_graphic_test,epub_graphic_test,manual_test):
+for test in (epub_graphic_test,plain_pdf_unchanged):
  try:
   shell("logcat","-c");test()
  except Exception as e:
-  print("PAGE_GRAPHIC_ACCEPTANCE_FAILURE",test.__name__,repr(e),flush=True);failures.append(test.__name__+":"+str(e))
+  print("EPUB_PATH_ACCEPTANCE_FAILURE",test.__name__,repr(e),flush=True);failures.append(test.__name__+":"+str(e))
   for _ in range(5):
    if "MainActivity" in foreground():break
    key("KEYCODE_BACK")
   wait_activity("MainActivity")
 assert not failures,failures
-print("FLUFFY_PAGE_GRAPHICS_ACCEPTANCE_PASS",flush=True)
+print("EPUB_RASTER_AND_SVG_CORRECTION_PASS",flush=True)

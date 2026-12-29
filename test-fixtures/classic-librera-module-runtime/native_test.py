@@ -36,7 +36,11 @@ new=old+'''
     INFO("PAGE_WRAP_GROUPS regions=%d outside=%d label_blocks=%d background=%d",regions,text_outside,label_blocks,has_background);
 '''
 assert source.count(old)==1
-native_file.write_text(source.replace(old,new))
+source=source.replace(old,new)
+old="    if (!needs_graphic_regions) {"
+assert source.count(old)==1
+source=source.replace(old,old+'\n        INFO("PAGE_WRAP_PLAIN_IMAGE_PATH");')
+native_file.write_text(source)
 
 p = root / "Builder/link_to_mupdf_1.28.5.sh"
 s = p.read_text()
