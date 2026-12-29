@@ -502,4 +502,10 @@
     <string name="pdf_find_empty">No matching pages</string>
     <string name="pdf_outline">Table of contents</string>
     <string name="pdf_outline_empty">No table of contents</string>
+    <string name="librera_text_reflow">Reflow text</string>
+    <string name="librera_reflow_on">Text reflow: On</string>
+    <string name="librera_reflow_off">Text reflow: Off</string>
+    <string name="librera_reflow_font_size">Text size: %1$d</string>
+    <string name="librera_reflow_description">Wrap text to the screen width. A PDF with selectable text is converted temporarily, offline. Original documents stay unchanged.</string>
+    <string name="librera_reflow_failed">Unable to reflow this document. The previous layout is kept.</string>
 </resources>

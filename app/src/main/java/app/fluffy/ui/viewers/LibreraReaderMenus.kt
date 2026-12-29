@@ -24,7 +24,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH }
+internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_BRIGHTNESS,REFLOW }
 @Composable internal fun LibreraMenuItem(icon:ImageVector,label:Int,close:()->Unit,enabled:Boolean=true,action:()->Unit){
     DropdownMenuItem(text={Text(stringResource(label))},leadingIcon={Icon(icon,null)},enabled=enabled,onClick={close();action()})
 }
@@ -92,4 +92,28 @@ private class LibreraBookmarkStore(context:Context,id:String){
             rows?.let{r->if(r.isEmpty())Text(stringResource(R.string.pdf_find_empty))else LazyColumn(Modifier.heightIn(max=320.dp)){items(r){page->TextButton(onClick={onDismiss();onPage(page)},modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.reader_bookmark_page,page+1))}}}}
         }
     },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+}
+
+@Composable internal fun LibreraReflowDialog(enabled:Boolean,fontSize:Int,onDismiss:()->Unit,onApply:(Boolean,Int)->Unit){
+    var active by remember{mutableStateOf(enabled)}
+    var size by remember{mutableIntStateOf(fontSize)}
+    val first=remember{FocusRequester()}
+    LaunchedEffect(Unit){runCatching{first.requestFocus()}}
+    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.librera_text_reflow))},text={
+        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Button(modifier=Modifier.fillMaxWidth().focusRequester(first),onClick={active=!active}){
+                Text(stringResource(if(active)R.string.librera_reflow_on else R.string.librera_reflow_off))
+            }
+            if(active){
+                Text(stringResource(R.string.librera_reflow_font_size,size))
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    Button(enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
+                    Text(size.toString())
+                    Button(enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
+                }
+                Text(stringResource(R.string.librera_reflow_description),style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    },confirmButton={Button(onClick={onApply(active,size)}){Text(stringResource(R.string.apply))}},
+    dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
 }

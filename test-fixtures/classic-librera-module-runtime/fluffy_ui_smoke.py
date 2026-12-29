@@ -134,7 +134,10 @@ def capture_one_pan():
    maxjump=max((abs(a-b) for a,b in zip(points,points[1:])),default=0)
    print("FLUFFY_PAN_FRAMES",len(points),"span",round(span,2),"intermediate",distinct,"maxJump",round(maxjump,2),flush=True)
    logs=shell("logcat","-d","-s","PanAcceptance:D")
-   positions=[int(y) for _,_,y in re.findall(r"FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+   samples=[(int(t),int(y)) for t,_,y in re.findall(r"(?<!HOLD_)FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+   positions=[y for _,y in samples]
+   cadence=[(b[0]-a[0])/1e6 for a,b in zip(samples,samples[1:])]
+   print("PAN_TAP_CADENCE_MS",round(sum(cadence)/max(1,len(cadence)),2),round(max(cadence,default=0),2),flush=True)
    actualspan=max(positions)-min(positions) if positions else 0
    actualdistinct=len(set(y for y in positions if min(positions)<y<max(positions))) if positions else 0
    actualmax=max((abs(a-b) for a,b in zip(positions,positions[1:])),default=0)
@@ -159,8 +162,20 @@ def pan_regression():
  assert second[1]-third[1]>15 and second[1]-third[1]<275,(second,third)
  shell("input","keyevent","KEYCODE_DPAD_UP");time.sleep(.5);fourth=marker()
  assert fourth[1]-third[1]>15,(third,fourth)
- shell("input","keyevent","--longpress","KEYCODE_DPAD_DOWN");time.sleep(.5);held=marker()
- assert fourth[1]-held[1]>15,(fourth,held)
+ # Actual Linux key hold via Android emulator console, generating Android key repeats.
+ shell("logcat","-c")
+ call("emu","event","send","1:108:1","0:0:0")
+ try: time.sleep(.85)
+ finally: call("emu","event","send","1:108:0","0:0:0")
+ time.sleep(.2);held=marker();time.sleep(.4);settled=marker()
+ assert fourth[1]-held[1]>15 and abs(held[1]-settled[1])<5,(fourth,held,settled)
+ logs=shell("logcat","-d","-s","PanAcceptance:D")
+ heldSamples=[(int(t),int(y)) for t,_,y in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+ gaps=[(b[0]-a[0])/1e6 for a,b in zip(heldSamples,heldSamples[1:])]
+ jumps=[abs(b[1]-a[1]) for a,b in zip(heldSamples,heldSamples[1:])]
+ print("PAN_HOLD_CLOCK",len(heldSamples),"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),flush=True)
+ assert len(heldSamples)>=6 and max(y for _,y in heldSamples)-min(y for _,y in heldSamples)>20,"Repeated held-key path not exercised"
+ assert max(jumps,default=0)<80,"Held movement has large discontinuity"
  # Reversal during pending repeats: no queued movement in old direction after settling.
  shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN")
  time.sleep(.5);mixed=marker()
@@ -258,9 +273,8 @@ def oled_regression():
  key("KEYCODE_DPAD_CENTER");seek("100%");time.sleep(.4);key("KEYCODE_DPAD_DOWN")
  # Source blue is also reduced to 80%; original page navigation remains.
  assert color_count((0,0,204),15)>100,"unzoomed next page wrong after OLED wake"
- key("KEYCODE_BACK");wait_activity("MainActivity")
- # Exercise the actual app settings slider, then verify the new luminance on a reopened reader.
- manager_settings();tap("Librera OLED content brightness (%)",scroll=True);seek("80.0")
+ # Reader-only placement uses the previously tested exact same dialog.
+ key("KEYCODE_DPAD_LEFT");tap("More");tap("Librera OLED content brightness (%)");seek("80.0")
  root=dump();slider=next((n for n in root.iter("node") if "SeekBar" in n.get("class","")),None)
  if slider is None:raise RuntimeError("OLED brightness slider not exposed: "+str(labels(root)))
  tapnode(slider);key("KEYCODE_DPAD_RIGHT")
@@ -270,14 +284,59 @@ def oled_regression():
   if re.fullmatch(r"\d+\.\d",val):numbers.append((int(re.findall(r"\d+",node.get("bounds",""))[1]),float(val)))
  assert numbers,("brightness value missing",labels(root))
  chosen=min(numbers)[1];assert 30<=chosen<=100 and chosen!=80,("slider did not change",chosen)
- tap("Apply");key("KEYCODE_BACK")
- open_file("librera-neutral-pan.pdf","LibreraViewerActivity");key("KEYCODE_DPAD_LEFT");tap("Switch to light")
+ tap("Apply")
  expected=round(255*chosen/100)
- assert color_count((expected,0,0),15)>100,"adjusted OLED luminance not applied"
+ time.sleep(.5)
+ assert color_count((0,0,expected),15)>100,"adjusted OLED luminance not applied in same open reader"
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ open_file("librera-neutral-pan.pdf","LibreraViewerActivity");key("KEYCODE_DPAD_LEFT");tap("Switch to light")
+ assert color_count((expected,0,0),15)>100,"adjusted OLED luminance not persisted"
  key("KEYCODE_BACK");wait_activity("MainActivity")
  manager_settings();toggle("Librera OLED mode");key("KEYCODE_BACK")
  print("FLUFFY_OLED_BRIGHTNESS_CHANGED",chosen,flush=True)
  print("FLUFFY_OLED_ALL_PASS",flush=True)
+
+
+def page_count():
+ for _ in range(10):
+  for n in dump().iter("node"):
+   m=re.fullmatch(r"/\s*(\d+)",n.get("text",""))
+   if m:return int(m.group(1))
+  time.sleep(.5)
+ raise RuntimeError("Missing reader page count")
+def reflow_regression():
+ open_file("librera-neutral-reflow.epub","LibreraViewerActivity");ensure_light()
+ before=page_count();assert before>2,before
+ focus_counter();key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN")
+ tap("More");tap("Reflow text");tap("Text reflow: Off");tap("Apply")
+ seek("133%",tries=15);after=page_count();assert after>before,(before,after)
+ # The reflowed position is not reset to first page; D-pad still navigates.
+ focus_counter()
+ root=dump()
+ focused=next(n for n in root.iter("node") if n.get("focused")=="true" and any(re.search(r"/\s*\d+",c.get("text","")) for c in n.iter("node")))
+ current=next(int(n.get("text")) for n in focused.iter("node") if re.fullmatch(r"\d+",n.get("text","")))
+ assert current>1,("reflow reset reading location",current)
+ key("KEYCODE_DPAD_DOWN");time.sleep(.5)
+ tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
+ seek("100%",tries=15);assert page_count()==before
+ print("FLUFFY_EPUB_REFLOW_PASS",before,after,flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ source=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
+ open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");ensure_light()
+ assert page_count()==1
+ tap("More");tap("Reflow text");tap("Text reflow: Off");tap("Apply")
+ seek("133%",tries=20);converted=page_count();assert converted>=1
+ check_paint("red")
+ tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
+ seek("100%",tries=15);assert page_count()==1
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
+ print("FLUFFY_PDF_REFLOW_PASS",converted,"source unchanged, embedded image painted",flush=True)
+ open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light()
+ tap("More");time.sleep(2)
+ assert not any(n.get("text")=="Reflow text" for n in dump().iter("node"))
+ key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
+ print("FLUFFY_SCANNED_REFLOW_HIDDEN_PASS",flush=True)
 
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
@@ -323,6 +382,7 @@ shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
 call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
 call("push",str(FIX/"neutral-pan.pdf"),"/sdcard/Download/librera-neutral-pan.pdf")
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
 for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Download/librera-neutral.{ext}")
 start()
 # Fresh debug install means both optional settings begin false.
@@ -366,6 +426,13 @@ seek("2",tries=10)
 check_paint("blue")
 print("FLUFFY_EPUB_TOC_PASS",flush=True)
 key("KEYCODE_BACK");wait_activity("MainActivity")
+try:reflow_regression()
+except Exception as e:
+ print("REFLOW_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("reflow:"+str(e))
+ for _ in range(4):
+  if "MainActivity" in foreground():break
+  key("KEYCODE_BACK")
+ wait_activity("MainActivity")
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)

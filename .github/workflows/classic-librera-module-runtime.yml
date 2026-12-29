@@ -63,6 +63,7 @@ jobs:
           python3 test-fixtures/classic-librera-module-runtime/prepare_formats.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_pan.py
+          python3 test-fixtures/classic-librera-module-runtime/prepare_reflow.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_more.py
           c44 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.djvu
           python3 test-fixtures/classic-librera-module-runtime/prepare_aliases.py
@@ -116,8 +117,8 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      # Module and all extension runtime tests passed in 52519715317 with this exact product tree.
-      # Retest only the manager memory acceptance after the delayed-toolbar harness fix.
+      - name: Verify exact product unit tests and Kotlin compilation before isolated UI instrumentation
+        run: ./gradlew --build-cache :app:testDebugUnitTest :app:compileDebugKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
       - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
         run: |
           python3 - <<'PY'
@@ -132,11 +133,14 @@ jobs:
           pan=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPanMotion.kt")
           q=pan.read_text()
           old="                withFrameNanos { }"
-          assert q.count(old)==1
+          assert q.count(old)==2
           q=q.replace(old,"                val frameNanos = withFrameNanos { it }")
-          old="                publish(Offset(scroller.currX.toFloat(), scroller.currY.toFloat()))"
+          old="                publish(Offset(tapScroller.currX.toFloat(), tapScroller.currY.toFloat()))"
           assert q.count(old)==1
-          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", "FRAME $frameNanos ${scroller.currX} ${scroller.currY}")')
+          q=q.replace(old,old+'\n                android.util.Log.d("PanAcceptance", "FRAME $frameNanos ${tapScroller.currX} ${tapScroller.currY}")')
+          old="                    publish(actual.offset())"
+          assert q.count(old)==1
+          q=q.replace(old,old+'\n                    android.util.Log.d("PanAcceptance", "HOLD_FRAME $frameNanos ${actual.x} ${actual.y}")')
           pan.write_text(q)
           print("ISOLATED_DEBUG_FRAME_LOG only; production source untouched")
           PY
