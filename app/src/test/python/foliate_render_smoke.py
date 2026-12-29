@@ -65,7 +65,7 @@ def pixels(png):
         elif kind==b"IDAT": compressed.append(data)
         elif kind==b"IEND": break
     assert depth==8 and ctype in (2,6) and interlaced==0,(depth,ctype,interlaced)
-    bpp=3 if ctype==2 else 4; stride=w*bpp; previous=bytearray(stride); raw=zlib.decompress(b"".join(compressed)); red=blue=0
+    bpp=3 if ctype==2 else 4; stride=w*bpp; previous=bytearray(stride); raw=zlib.decompress(b"".join(compressed)); red=blue=green=0
     def paeth(a,b,c):
         q=a+b-c; da=abs(q-a); db=abs(q-b); dc=abs(q-c)
         return a if da<=db and da<=dc else b if db<=dc else c
@@ -81,8 +81,9 @@ def pixels(png):
             r,g,b=row[i:i+3]
             red += r>220 and g<40 and b<40
             blue += b>220 and r<40 and g<40
+            green += r<30 and 160<g<235 and 110<b<190
         previous=row
-    return {"width":w,"height":h,"red":red,"blue":blue}
+    return {"width":w,"height":h,"red":red,"blue":blue,"green":green}
 
 def main():
     server=ThreadingHTTPServer(("127.0.0.1",0),Handler)

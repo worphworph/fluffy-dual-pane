@@ -14,6 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import app.fluffy.ui.viewers.integrated.FoliateOutlineDialog
+import app.fluffy.ui.viewers.integrated.FoliateOutlineItem
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var book:ByteArray
     private var started=false
     private var ready by mutableStateOf(false)
+    private var outlineOpen by mutableStateOf(false)
     private var failed by mutableStateOf(false)
     private var revision=-1
     private var tocTarget:String?=null
@@ -65,7 +69,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         book=assets.open("neutral.epub").use{it.readBytes()}
         Log.i(TAG,"provider="+WebView.getCurrentWebViewPackage()?.versionName)
-        setContent { MaterialTheme { Screen() } }
+        setContent { MaterialTheme(colorScheme=lightColorScheme(primary=Color(0xFF00CC99),onPrimary=Color.Black)) { Screen() } }
     }
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable private fun Screen(){
@@ -78,15 +82,24 @@ class MainActivity : ComponentActivity() {
                 if(e.key==Key.DirectionDown&&e.type==KeyEventType.KeyDown){if(ready)web?.requestFocus();true}
                 else e.key==Key.DirectionDown&&e.type==KeyEventType.KeyUp
             },title={Text("Neutral Foliate Android test")},navigationIcon={
-                TextButton(onClick={},modifier=Modifier.focusRequester(toolbarFocus).onFocusChanged{
+                TextButton(onClick={outlineOpen=true},modifier=Modifier.focusRequester(toolbarFocus).onFocusChanged{
                     if(it.isFocused)Log.i(TAG,"focus=toolbar")
-                }){Text("Back")}
+                }){Text("Contents")}
             })
         }){padding->
             Box(Modifier.fillMaxSize().padding(padding),contentAlignment=Alignment.Center){
                 AndroidView(factory={createWebView()},modifier=Modifier.fillMaxSize(),onRelease={v->v.stopLoading();v.destroy()})
                 if(failed)Text("Reader error") else if(!ready)CircularWavyProgressIndicator()
             }
+        }
+        if(outlineOpen){
+            val rows=remember{List(80){i->FoliateOutlineItem("Neutral chapter ${i+1}",i%4)}}
+            FoliateOutlineDialog("Contents","Close",rows,onChoose={index->
+                Log.i(TAG,"toc_selected=$index")
+                outlineOpen=false
+                web?.requestFocus()
+            },onDismiss={outlineOpen=false;web?.requestFocus()},
+                onRowFocused={index->Log.i(TAG,"toc_focus=$index ")})
         }
     }
     private fun ownOrigin(url:android.net.Uri)=url.scheme=="https"&&url.host==HOST&&url.port in listOf(-1,443)

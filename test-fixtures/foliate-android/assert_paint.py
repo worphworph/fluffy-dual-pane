@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import subprocess,time,runpy
 def adb(*args):
-    return subprocess.check_output(["adb","-s","emulator-5554",*args])
+    return subprocess.check_output(["adb","-s","emulator-5554",*args],timeout=15)
 def logs():
     return adb("logcat","-d","-s","FoliateSmoke:I").decode(errors="replace")
 def wait(pattern,count=1,timeout=60):
@@ -39,4 +39,25 @@ paint("first-dark","red")
 adb("shell","input","keyevent","22")
 wait("visual=chapter2",timeout=15)
 paint("chapter2","blue")
-print("PASS: actual Android WebView composition and remote focus/paint",flush=True)
+# Open native TOC and navigate across multiple offscreen rows; focus never opens a chapter.
+before=logs().count("focus=toolbar")
+adb("shell","input","keyevent","19")
+wait("focus=toolbar",before+1,10)
+adb("shell","input","keyevent","23")
+wait("toc_focus=0 ",timeout=10)
+latencies=[]
+for index in range(1,19):
+    started=time.monotonic()
+    adb("shell","input","keyevent","20")
+    wait(f"toc_focus={index} ",timeout=4)
+    latencies.append(round((time.monotonic()-started)*1000))
+assert "toc_selected=" not in logs()
+p=pixels(adb("exec-out","screencap","-p"))
+assert p.get("green",0)>5000,("focused TOC primary background not painted",p)
+print("TOC focus primary pixels",p["green"],flush=True)
+# Select the focused item only on OK.
+adb("shell","input","keyevent","23")
+wait("toc_selected=18",timeout=8)
+assert logs().count("toc_selected=")==1
+print("TOC D-pad latency ms",latencies,"max",max(latencies),flush=True)
+print("PASS: actual Android WebView composition, remote focus/paint, and native TOC scrolling",flush=True)
