@@ -1,0 +1,85 @@
+diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librera_1_28_5.c
+--- a/Builder/jni/libmupdf_librera_1_28_5.c
++++ b/Builder/jni/libmupdf_librera_1_28_5.c
+@@ -2543,10 +2543,14 @@
+ 
+         fz_stext_options opts = { 0 };
+ 
+-        if (jopts == 4) {
+-            opts.flags = FZ_STEXT_PRESERVE_IMAGES;
+-        }
+-
++        if (jopts == 4 || jopts == 5) {
++            opts.flags = FZ_STEXT_PRESERVE_IMAGES;
++        }
++        /* Fork's strict current-page export only. Keep the original whole-book mode unchanged. */
++        if (jopts == 5) {
++            opts.flags |= FZ_STEXT_COLLECT_VECTORS;
++        }
++
+         text = fz_new_stext_page(ctx, fz_bound_page(ctx, page->page));
+ 
+         dev = fz_new_stext_device(ctx, text, &opts);
+@@ -2558,22 +2562,46 @@
+ 
+         // fz_analyze_text(ctx, sheet, text);
+ 
+-        buf = fz_new_buffer(ctx, 256);
+-        out = fz_new_output_with_buffer(ctx, buf);
+-
+-        fz_print_stext_page_as_html_my(ctx, out, text, page->number);
+-        fz_close_output(ctx, out);
+-
+-        // fz_drop_output(ctx, out);
+-        // out = NULL;
+-
+-        len = fz_buffer_storage(ctx, buf, &data);
+-
+-        // bArray = (*env)->NewByteArray(env, buf->len);
+-        bArray = (*env)->NewByteArray(env, len);
+-        if (bArray == NULL)
+-            fz_throw(ctx, FZ_ERROR_GENERIC, "Failed to make byteArray");
+-        (*env)->SetByteArrayRegion(env, bArray, 0, len, (const jbyte*)data);
++        int unsupported = 0;
++        if (jopts == 5) {
++            for (fz_stext_block *block = text->first_block; block; block = block->next) {
++                if (block->type == FZ_STEXT_BLOCK_TEXT || block->type == FZ_STEXT_BLOCK_IMAGE)
++                    continue;
++                /* A solid white sheet background is not content. Other vector/grid/structure
++                 * blocks cannot be represented faithfully by the existing HTML exporter. */
++                if (block->type == FZ_STEXT_BLOCK_VECTOR &&
++                    (block->u.v.flags & FZ_STEXT_VECTOR_IS_RECTANGLE) &&
++                    !(block->u.v.flags & FZ_STEXT_VECTOR_IS_STROKED) &&
++                    block->u.v.argb == 0xffffffffU &&
++                    block->bbox.x0 <= text->mediabox.x0 + 1.0f &&
++                    block->bbox.y0 <= text->mediabox.y0 + 1.0f &&
++                    block->bbox.x1 >= text->mediabox.x1 - 1.0f &&
++                    block->bbox.y1 >= text->mediabox.y1 - 1.0f)
++                    continue;
++                unsupported = 1;
++                break;
++            }
++        }
++        if (unsupported) {
++            bArray = (*env)->NewByteArray(env, 0);
++        } else {
++            buf = fz_new_buffer(ctx, 256);
++            out = fz_new_output_with_buffer(ctx, buf);
++
++            fz_print_stext_page_as_html_my(ctx, out, text, page->number);
++            fz_close_output(ctx, out);
++
++            // fz_drop_output(ctx, out);
++            // out = NULL;
++
++            len = fz_buffer_storage(ctx, buf, &data);
++
++            // bArray = (*env)->NewByteArray(env, buf->len);
++            bArray = (*env)->NewByteArray(env, len);
++            if (bArray == NULL)
++                fz_throw(ctx, FZ_ERROR_GENERIC, "Failed to make byteArray");
++            (*env)->SetByteArrayRegion(env, bArray, 0, len, (const jbyte*)data);
++        }
+     }
+     fz_always(ctx)
+     {

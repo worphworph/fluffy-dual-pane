@@ -511,4 +511,9 @@
     <string name="setting_librera_oled_shift">Librera OLED pixel shift (px)</string>
     <string name="setting_librera_oled_shift_desc">Physical-pixel shift while the optional OLED reader mode is enabled.</string>
     <string name="librera_oled_settings">OLED settings</string>
+    <string name="librera_reflow_mode_off">Off</string>
+    <string name="librera_reflow_mode_book">Whole document</string>
+    <string name="librera_reflow_mode_page">Current source page</string>
+    <string name="librera_page_wrap_description">Wrap only the current source page and scroll it vertically. Original numbering, bookmarks and table of contents stay unchanged.</string>
+    <string name="librera_page_wrap_fallback">Original layout: this page cannot be wrapped without losing content.</string>
 </resources>

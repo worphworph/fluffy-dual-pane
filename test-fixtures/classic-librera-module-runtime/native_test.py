@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Run pinned upstream Librera JNI build with only test-runner ABI/job changes."""
-import pathlib, subprocess, sys
+import pathlib, subprocess, sys, hashlib
 root = pathlib.Path(sys.argv[1])
+strict_patch=pathlib.Path(__file__).resolve().parents[2]/"librera-engine/patches/strict-current-page-export.patch"
+subprocess.run(["git","-C",str(root),"apply","--check",str(strict_patch)],check=True)
+subprocess.run(["git","-C",str(root),"apply",str(strict_patch)],check=True)
+subprocess.run(["git","-C",str(root),"diff","--check"],check=True)
+print("LIBRERA_STRICT_PAGE_TEST_PATCH",hashlib.sha256(strict_patch.read_bytes()).hexdigest(),flush=True)
 p = root / "Builder/link_to_mupdf_1.28.5.sh"
 s = p.read_text()
 def patch(old,new):
@@ -35,4 +40,5 @@ for abi in ("x86_64",):
     result=subprocess.check_output(["readelf","-Ws",str(libs/abi/"libmupdf.so")],text=True)
     assert "Java_org_ebookdroid_droids_mupdf_codec_MuPdfDocument_open" in result, "Librera JNI open missing"
     assert "Java_org_ebookdroid_droids_mupdf_codec_MuPdfPage_text116" in result
+    assert "Java_org_ebookdroid_droids_mupdf_codec_MuPdfPage_getPageAsHtml" in result
     print("LIBRERA_NATIVE_PASS", abi, flush=True)

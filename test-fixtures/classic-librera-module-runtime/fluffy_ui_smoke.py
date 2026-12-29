@@ -363,7 +363,7 @@ def reflow_regression():
  open_file("librera-neutral-reflow.epub","LibreraViewerActivity");ensure_light()
  before=page_count();assert before>2,before
  focus_counter();key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN")
- tap("More");tap("Reflow text");tap("Text reflow: Off");tap("Apply")
+ tap("More");tap("Reflow text");tap("Whole document");tap("Apply")
  seek("133%",tries=15);after=page_count();assert after>before,(before,after)
  focus_counter()
  root=dump()
@@ -380,7 +380,7 @@ def reflow_regression():
  print("FLUFFY_REFLOW_SAME_EPUB_REOPEN_PASS",flush=True)
  # Different compatible book shares the preference.
  open_file("librera-neutral.epub","LibreraViewerActivity");seek("144%",tries=15);ensure_light()
- tap("More");tap("Reflow text");seek("Text reflow: On");seek("Text size: 26")
+ tap("More");tap("Reflow text");seek("Whole document");seek("Text size: 26")
  tap("Cancel");key("KEYCODE_BACK");wait_activity("MainActivity")
  print("FLUFFY_REFLOW_SECOND_EPUB_PASS",flush=True)
  # Scanned PDF must neither trigger conversion nor reset the global setting.
@@ -398,7 +398,7 @@ def reflow_regression():
  assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
  open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");seek("144%",tries=20);ensure_light()
  assert page_count()>1
- tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
+ tap("More");tap("Reflow text");tap("Off");tap("Apply")
  seek("100%",tries=15);assert page_count()==1
  key("KEYCODE_BACK");wait_activity("MainActivity")
  assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
@@ -406,9 +406,85 @@ def reflow_regression():
  # Explicit OFF in PDF applies to every book and preserves last font selection.
  open_file("librera-neutral-reflow.epub","LibreraViewerActivity");seek("100%",tries=15);ensure_light()
  assert page_count()==before
- tap("More");tap("Reflow text");seek("Text reflow: Off");tap("Text reflow: Off");seek("Text size: 26")
+ tap("More");tap("Reflow text");tap("Whole document");seek("Text size: 26")
  tap("Cancel");key("KEYCODE_BACK");wait_activity("MainActivity")
  print("FLUFFY_REFLOW_GLOBAL_OFF_FONT_RETAINED_PASS",flush=True)
+
+
+def page_number():
+ focus_counter()
+ root=dump()
+ node=next(n for n in root.iter("node") if n.get("focused")=="true" and any(re.search(r"/\s*\d+",c.get("text","")) for c in n.iter("node")))
+ return next(int(c.get("text")) for c in node.iter("node") if re.fullmatch(r"\d+",c.get("text","")))
+def source_region_hash():
+ import hashlib
+ w,h,data=rgba_screen()
+ return hashlib.sha256(data[int(h*.22)*w*4:int(h*.92)*w*4]).hexdigest()
+def select_mode(label,size_steps=0):
+ tap("More");tap("Reflow text");tap(label)
+ for _ in range(size_steps):tap("+")
+ tap("Apply")
+def cached_page_files():
+ return shell("run-as",PKG,"find","cache","-name","current-page.epub").strip().splitlines()
+def per_page_regression():
+ source=shell("sha256sum","/sdcard/Download/librera-neutral-page.epub").split()[0]
+ open_file("librera-neutral-page.epub","LibreraViewerActivity");ensure_light()
+ baseline=page_count();assert baseline>2
+ seek("100%");check_paint("red")
+ # Record the original target in the second chapter before current-page wrapping.
+ tap("More");tap("Table of contents");row_node("Page-mode first");tapnode(row_node("Page-mode second"))
+ baseline_second=page_number();assert baseline_second>1
+ tap("More");tap("Table of contents");tapnode(row_node("Page-mode first"));assert page_number()==1
+ tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 1");tap("Close")
+ # Last selected global font from previous test is 26; ten increments -> 46.
+ select_mode("Current source page",10);seek("256%",tries=20)
+ assert page_count()==baseline and page_number()==1
+ check_paint("red")
+ assert len(cached_page_files())==1,"No single current-page conversion workspace"
+ safe_memory("sourcePageWrapped")
+ before=source_region_hash();focus_counter();key("KEYCODE_DPAD_DOWN");time.sleep(.5)
+ assert page_number()==1 and source_region_hash()!=before,"Current-page text did not vertically scroll"
+ # Continuous Down eventually reaches next logical source index, not a repaginated book.
+ for i in range(18):
+  shell("input","keyevent","KEYCODE_F12");time.sleep(1.0)
+  if page_number()>1:break
+ assert page_number()>1 and page_count()==baseline,"Original page numbering/next navigation failed"
+ assert len(cached_page_files())<=1,"Old current-page file leaked"
+ tap("More");tap("Table of contents");tapnode(row_node("Page-mode second"));assert page_number()==baseline_second
+ check_paint("blue")
+ tap("More");tap("Reading bookmarks");tap("Page 1");assert page_number()==1
+ check_paint("red")
+ print("FLUFFY_SOURCE_PAGE_EPUB_PASS",baseline,"second source target",baseline_second,flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(1)
+ assert len(cached_page_files())==0,"Current page temp leaked after close"
+ assert shell("sha256sum","/sdcard/Download/librera-neutral-page.epub").split()[0]==source
+ # Same mode and font reopen another compatible format, keeping source numbering.
+ pdfsha=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
+ open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");seek("256%",tries=20);ensure_light()
+ assert page_count()==1 and page_number()==1
+ check_paint("red");assert len(cached_page_files())==1
+ before=source_region_hash();key("KEYCODE_DPAD_DOWN");time.sleep(.5)
+ assert page_number()==1 and source_region_hash()!=before
+ print("FLUFFY_SOURCE_PAGE_PDF_RASTER_PASS",flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.6)
+ assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==pdfsha
+ # Mixed selectable text + vector rectangle: original red/blue page retained, no temporary wrap.
+ open_file("librera-neutral.pdf","LibreraViewerActivity");ensure_light();seek("100%",tries=15)
+ assert page_count()==2;check_paint("red");assert len(cached_page_files())==0
+ focus_counter();key("KEYCODE_DPAD_DOWN");time.sleep(.5);check_paint("blue")
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light();seek("100%")
+ check_paint("red");assert len(cached_page_files())==0
+ tap("More");time.sleep(1);assert not any(n.get("text")=="Reflow text" for n in dump().iter("node"))
+ key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
+ # Unsupported pages don't clear global PAGE preference; reopen EPUB, then explicit OFF.
+ open_file("librera-neutral-page.epub","LibreraViewerActivity");seek("256%",tries=20);ensure_light()
+ assert page_count()==baseline;check_paint("red")
+ select_mode("Off");seek("100%",tries=15);assert page_count()==baseline
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.8)
+ assert len(cached_page_files())==0
+ safe_memory("afterSourcePageClose")
+ print("FLUFFY_SOURCE_PAGE_VECTOR_SCANNED_FALLBACK_AND_PERSISTENCE_PASS",flush=True)
 
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
@@ -504,12 +580,30 @@ def row_node(title):
  for n in dump().iter("node"):
   if title in (n.get("text","")+" "+n.get("content-desc","")):return n
  raise RuntimeError("TOC title not visible: "+title)
-tap("More");tap("Table of contents");row_node("Neutral first")
-assert focused_title("Neutral first"),"Initial TOC focus missing"
-first=region_for(row_node("Neutral first"))
+def focused_node(title):
+ root=dump()
+ for n in root.iter("node"):
+  if n.get("focused")=="true" and any(title in c.get("text","")+" "+c.get("content-desc","") for c in n.iter("node")):return n
+ raise RuntimeError("Expected focused "+title+" observed "+str(labels(root)))
+def open_reader_menu(label):
+ focus_counter()
+ for _ in range(10):
+  if focused_title("More"):break
+  key("KEYCODE_DPAD_RIGHT")
+ assert focused_title("More"),("Cannot focus overflow",labels(dump()))
+ key("KEYCODE_DPAD_CENTER")
+ for _ in range(16):
+  if focused_title(label):break
+  key("KEYCODE_DPAD_DOWN")
+ assert focused_title(label),("Cannot focus menu "+label,labels(dump()))
+ key("KEYCODE_DPAD_CENTER")
+open_reader_menu("Table of contents");row_node("Neutral first")
+assert focused_title("Neutral first"),("Initial actual D-pad TOC focus missing",labels(dump()))
+first=region_for(focused_node("Neutral first"))
+firstScreen=rgba_screen()
 key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral second"),"TOC second row not focused"
 key("KEYCODE_DPAD_DOWN");assert focused_title("Neutral nested subsection with a long wrapped title for accessible remote selection"),"TOC nested row not focused"
-nested=region_for(row_node("Neutral nested subsection with a long wrapped title for accessible remote selection"))
+nested=region_for(focused_node("Neutral nested subsection with a long wrapped title for accessible remote selection"))
 w,h,pixels=rgba_screen()
 x0,y0,x1,y1=nested
 green=0
@@ -518,10 +612,29 @@ for y in range(max(0,y0),min(h,y1),2):
   i=(y*w+x)*4;r,g,b=pixels[i:i+3];green+=g>r+30 and b>r+12
 assert green>30,("TOC green focus/label not visible",green,nested)
 assert nested[3]-nested[1]>first[3]-first[1],("Long TOC title did not wrap",first,nested)
-print("TOC_VISUAL_FOCUS_PASS",green,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
+def green_edge(rect,screen):
+ w,h,data=screen;x0,y0,x1,y1=rect;n=0
+ for y in (y0+1,y0+2,y1-2,y1-1):
+  if 0<=y<h:
+   for x in range(max(0,x0+8),min(w,x1-8),2):
+    i=(y*w+x)*4;r,g,b=data[i:i+3];n+=g>r+30 and b>r+12
+ return n
+def green_start(rect,screen):
+ w,h,data=screen;x0,y0,x1,y1=rect
+ xs=[]
+ for y in range(max(0,y0+8),min(h,y1-8),2):
+  for x in range(max(0,x0+8),min(w,x1-8),2):
+   i=(y*w+x)*4;r,g,b=data[i:i+3]
+   if g>r+30 and b>r+12:xs.append(x)
+ return min(xs) if xs else x1
+border=green_edge(nested,(w,h,pixels))
+indent=green_start(nested,(w,h,pixels))-green_start(first,firstScreen)
+print("TOC_VISUAL_FOCUS_PASS",green,"focus border pixels",border,"nested indent px",indent,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
+assert border>20,("Focused green border absent",border)
+assert indent>=8,("Nested text not indented",indent)
 key("KEYCODE_DPAD_DOWN");assert focused_title("Close"),"Close not reachable from last TOC row"
 key("KEYCODE_DPAD_CENTER");focus_counter();seek("1")
-tap("More");tap("Table of contents");row_node("Neutral first")
+open_reader_menu("Table of contents");row_node("Neutral first")
 key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_CENTER")
 seek("2",tries=10);check_paint("blue")
 tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 2");tap("Close")
@@ -537,7 +650,7 @@ tapnode(button);tap("Page 1");check_paint("red")
 print("FLUFFY_BOOKMARK_SEARCH_INFO_STYLE_PASS",flush=True)
 print("FLUFFY_EPUB_TOC_PASS",flush=True)
 key("KEYCODE_BACK");wait_activity("MainActivity")
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
 # The currently open directory must observe new files as on the real manager.
 try:reflow_regression()
 except Exception as e:
@@ -546,8 +659,15 @@ except Exception as e:
   if "MainActivity" in foreground():break
   key("KEYCODE_BACK")
  wait_activity("MainActivity")
+try:per_page_regression()
+except Exception as e:
+ print("SOURCE_PAGE_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("page:"+str(e))
+ for _ in range(4):
+  if "MainActivity" in foreground():break
+  key("KEYCODE_BACK")
+ wait_activity("MainActivity")
 # Remove only our new synthetic files on this ephemeral test emulator.
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):shell("rm","-f","/sdcard/Download/librera-"+fname)
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):shell("rm","-f","/sdcard/Download/librera-"+fname)
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)

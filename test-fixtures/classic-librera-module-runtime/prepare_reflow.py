@@ -36,3 +36,21 @@ with zipfile.ZipFile(p/"neutral-reflow.epub","w") as z:
  body="".join(f"<p>NEUTRAL ANCHOR {i:03d}. This is original test text for a reading layout. A comfortable reader wraps the line and retains the reading position.</p>" for i in range(180))
  z.writestr("text.xhtml",'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Neutral</title></head><body>'+body+'</body></html>')
 print("NEUTRAL_REFLOW_FIXTURES_READY")
+
+# Independent real EPUB with plain text and embedded raster images; no SVG/CSS vector art.
+import struct
+def png_rgb(rgb):
+ def chunk(kind,data):
+  return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
+ w=h=100;raw=b"".join(b"\0"+bytes(rgb)*w for _ in range(h))
+ return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+with zipfile.ZipFile(p/"neutral-page.epub","w") as z:
+ z.writestr("mimetype","application/epub+zip",compress_type=zipfile.ZIP_STORED)
+ z.writestr("META-INF/container.xml",'<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+ z.writestr("book.opf",'<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">neutral-page</dc:identifier><dc:title>Neutral current page</dc:title><dc:language>en</dc:language></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="two" href="two.xhtml" media-type="application/xhtml+xml"/><item id="red" href="red.png" media-type="image/png"/><item id="blue" href="blue.png" media-type="image/png"/></manifest><spine toc="ncx"><itemref idref="one"/><itemref idref="two"/></spine></package>')
+ z.writestr("toc.ncx",'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Neutral</text></docTitle><navMap><navPoint id="one" playOrder="1"><navLabel><text>Page-mode first</text></navLabel><content src="one.xhtml"/></navPoint><navPoint id="two" playOrder="2"><navLabel><text>Page-mode second</text></navLabel><content src="two.xhtml"/></navPoint></navMap></ncx>')
+ for fn,word,color,rgb in [("one","FIRST","red",(220,0,0)),("two","SECOND","blue",(0,0,220))]:
+  z.writestr(color+".png",png_rgb(rgb))
+  body=f'<h1>NEUTRAL {word} CHAPTER</h1><p><img src="{color}.png" alt="Neutral marker" width="100" height="100"/></p>'
+  body+="".join(f"<p>{word} ANCHOR {i:03d}. Original readable words for a page wrapping test. Each source page preserves content and numbering.</p>" for i in range(36))
+  z.writestr(fn+".xhtml",'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Neutral</title></head><body>'+body+'</body></html>')

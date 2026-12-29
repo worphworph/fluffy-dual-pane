@@ -7,7 +7,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,7 +34,7 @@ jobs:
         id: native-cache
         with:
           path: ${{ runner.temp }}/module-native
-          key: classic-librera-8c3e2508-mupdf-8ad45e92-ndk30-x86_64-v1
+          key: classic-librera-8c3e2508-mupdf-8ad45e92-ndk30-x86_64-strict-${{ hashFiles('librera-engine/patches/strict-current-page-export.patch') }}
       - name: Build pinned native Librera codecs and original test inputs
         run: |
           set -euo pipefail
