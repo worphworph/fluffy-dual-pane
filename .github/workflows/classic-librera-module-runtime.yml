@@ -30,6 +30,11 @@ jobs:
         run: |
           ./gradlew -p test-fixtures/classic-librera-module-runtime :compileDebugJavaWithJavac
           ./gradlew --build-cache :app:compileDebugKotlin :app:compileDebugUnitTestKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: ${{ runner.temp }}/module-native
+          key: classic-librera-8c3e2508-mupdf-8ad45e92-ndk30-x86_64-v1
       - name: Build pinned native Librera codecs and original test inputs
         run: |
           set -euo pipefail
@@ -47,13 +52,25 @@ jobs:
           mkdir -p "$HOME/.gradle"
           echo "librera_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
           echo "librera_fdroid_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
-          python3 test-fixtures/classic-librera-module-runtime/native_test.py "$RUNNER_TEMP/LibreraSource"
-          cp "$RUNNER_TEMP/LibreraSource/Builder/mupdf-1.28.5-fdroid/platform/librera/libs/x86_64/"lib{mupdf,archive,mobi,djvu,tiff}.so "$RUNNER_TEMP/module-native/x86_64/"
+          if [ ! -f "$RUNNER_TEMP/module-native/SHA256SUMS" ]; then
+            python3 test-fixtures/classic-librera-module-runtime/native_test.py "$RUNNER_TEMP/LibreraSource"
+            cp "$RUNNER_TEMP/LibreraSource/Builder/mupdf-1.28.5-fdroid/platform/librera/libs/x86_64/"lib{mupdf,archive,mobi,djvu,tiff}.so "$RUNNER_TEMP/module-native/x86_64/"
+            (cd "$RUNNER_TEMP/module-native"; sha256sum x86_64/*.so > SHA256SUMS)
+          fi
+          (cd "$RUNNER_TEMP/module-native"; sha256sum -c SHA256SUMS)
+          mkdir -p librera-engine/src/main/jniLibs
+          cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
+          ./gradlew -p test-fixtures/classic-librera-module-runtime :engine:mergeDebugJniLibFolders -PlibreraNativeDir="$RUNNER_TEMP/module-native"
           python3 test-fixtures/classic-librera-module-runtime/prepare_formats.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_pdf.py
           python3 test-fixtures/classic-librera-module-runtime/prepare_more.py
           c44 test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.djvu
           rm test-fixtures/classic-librera-module-runtime/src/main/assets/neutral.ppm
+      - uses: actions/cache/save@v4
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/module-native
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Start ephemeral Android emulator (bounded and diagnostic)
         shell: bash
         run: |

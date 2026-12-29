@@ -6,4 +6,4 @@ Native binaries must be built via Librera's patched Builder sources, not generic
 
 Test evidence: native build 52423356646; exact native PDF/EPUB/text/outline runtime 52499877876; actual office converter 52501625480. Remaining codec and integrated UI tests required. No runtime network, application services, library scan or account integration. No JNI loading when manager merely toggles the feature; only explicit session open.
 
-Test native folder can be supplied as `-PlibreraNativeDir=...` (ABI subdirectories from exact source build). Production native build setup requires separate approved final integration. No current app workflow has been changed.
+Stage verified native ABI subdirectories into `src/main/jniLibs` and supply original build output folder as `-PlibreraNativeDir=...`. The build verifies each packaged native file's SHA-256 against the pinned build output. Conventional Android packaging avoids AGP source set casting issues. Production native build setup requires separate approved final integration. No current app workflow has been changed.
