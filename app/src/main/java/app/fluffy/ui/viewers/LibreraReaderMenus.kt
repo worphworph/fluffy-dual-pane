@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -67,22 +70,60 @@ private class LibreraBookmarkStore(context:Context,id:String){
     },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
 }
 @Composable internal fun LibreraOutlineDialog(doc:LibreraDoc,onPage:(Int)->Unit,onDismiss:()->Unit){
-    var rows by remember{mutableStateOf<List<LibreraOutlineRow>?>(null)}
-    LaunchedEffect(doc){rows=runCatching{doc.outline()}.getOrDefault(emptyList())}
-    val first=remember{FocusRequester()};LaunchedEffect(rows){if(!rows.isNullOrEmpty())runCatching{first.requestFocus()}}
-    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.pdf_outline))},text={
+    var rows by remember(doc){mutableStateOf<List<LibreraOutlineRow>?>(null)}
+    LaunchedEffect(doc){
+        try { rows=doc.outline() }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){rows=emptyList()}
+    }
+    val first=remember{FocusRequester()}
+    LaunchedEffect(rows){
+        if(!rows.isNullOrEmpty()){
+            withFrameNanos { }
+            runCatching{first.requestFocus()}
+        }
+    }
+    // Same Aurora dialog/surface and typography as the reader OLED settings.
+    FluffyDialog(
+        onDismissRequest=onDismiss,
+        title=stringResource(R.string.pdf_outline),
+        confirmButton={
+            TextButton(onClick=onDismiss,colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.primary)){
+                Text(stringResource(R.string.close))
+            }
+        }
+    ){
         when{
             rows==null->CircularProgressIndicator()
             rows!!.isEmpty()->Text(stringResource(R.string.pdf_outline_empty))
-            else->LazyColumn(Modifier.heightIn(max=360.dp)){items(rows!!.withIndex().toList(),key={it.index}){(i,row)->
-                var focused by remember{mutableStateOf(false)}
-                Surface(onClick={onDismiss();onPage(row.page)},color=if(focused)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                    modifier=(if(i==0)Modifier.focusRequester(first) else Modifier).fillMaxWidth().then(Modifier.onFocusChanged{focused=it.isFocused})){
-                    Text(row.title,Modifier.padding(start=(8+row.depth.coerceAtMost(10)*10).dp,top=8.dp,bottom=8.dp,end=8.dp),color=if(focused)MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
+            else->LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max=340.dp),
+                verticalArrangement=Arrangement.spacedBy(4.dp)
+            ){
+                itemsIndexed(rows!!,key={index,_->index}){i,row->
+                    var focused by remember{mutableStateOf(false)}
+                    val colors=MaterialTheme.colorScheme
+                    val indent=(row.depth.coerceIn(0,8)*12).dp
+                    val chapter=row.depth==0
+                    Surface(
+                        onClick={onDismiss();onPage(row.page)},
+                        shape=RoundedCornerShape(8.dp),
+                        color=if(focused)colors.primaryContainer.copy(alpha=0.82f) else colors.primaryContainer.copy(alpha=0.30f),
+                        border=BorderStroke(if(focused)2.dp else 1.dp,if(focused)colors.primary else colors.outlineVariant.copy(alpha=0.55f)),
+                        modifier=(if(i==0)Modifier.focusRequester(first) else Modifier).fillMaxWidth().onFocusChanged{focused=it.isFocused}
+                    ){
+                        Text(
+                            text=row.title.trim(),
+                            modifier=Modifier.padding(start=12.dp+indent,top=8.dp,bottom=8.dp,end=12.dp),
+                            style=if(chapter)MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                            color=if(chapter&&!focused)colors.primary else colors.onSurface,
+                            softWrap=true
+                        )
+                    }
                 }
-            }}
+            }
         }
-    },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+    }
 }
 @Composable internal fun LibreraSearchDialog(doc:LibreraDoc,onPage:(Int)->Unit,onDismiss:()->Unit){
     var query by remember{mutableStateOf("")};var rows by remember{mutableStateOf<List<Int>?>(null)};var searching by remember{mutableStateOf(false)}
