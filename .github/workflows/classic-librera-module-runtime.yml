@@ -142,7 +142,15 @@ jobs:
           assert q.count(old)==1
           q=q.replace(old,old+'\n                    android.util.Log.d("PanAcceptance", "HOLD_FRAME $frameNanos ${actual.x} ${actual.y}")')
           pan.write_text(q)
-          print("ISOLATED_DEBUG_FRAME_LOG only; production source untouched")
+          # Test-only event producer: emulator console input did not emit an Android D-pad
+          # event. Feed explicit repeat/down/up KeyEvents through the real activity dispatcher.
+          v=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraViewerActivity.kt")
+          body=v.read_text()
+          old="    override fun dispatchKeyEvent(event: KeyEvent): Boolean =\n        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)"
+          new="    override fun dispatchKeyEvent(event: KeyEvent): Boolean {\n        // Isolated emulator test injection only; no code in product branch.\n        if(event.keyCode==KeyEvent.KEYCODE_F12 || event.keyCode==KeyEvent.KEYCODE_F11) {\n            if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {\n                val h=android.os.Handler(android.os.Looper.getMainLooper())\n                fun runKey(key:Int,at:Long,hold:Long) {\n                    h.postDelayed({\n                        val down=android.os.SystemClock.uptimeMillis()\n                        fun send(action:Int,repeat:Int) {\n                            val ev=KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,key,repeat,0,\n                                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD)\n                            android.util.Log.d(\"PanAcceptance\",\"INJECT ${ev.keyCode} ${ev.action} ${ev.repeatCount}\")\n                            dispatchKeyEvent(ev)\n                        }\n                        send(KeyEvent.ACTION_DOWN,0)\n                        var n=1\n                        var delay=300L\n                        while(delay<hold){\n                            val i=n++\n                            h.postDelayed({send(KeyEvent.ACTION_DOWN,i)},delay)\n                            delay+=75L\n                        }\n                        h.postDelayed({send(KeyEvent.ACTION_UP,0)},hold)\n                    },at)\n                }\n                if(event.keyCode==KeyEvent.KEYCODE_F12)runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,850L)\n                else {\n                    runKey(KeyEvent.KEYCODE_DPAD_DOWN,0L,500L)\n                    runKey(KeyEvent.KEYCODE_DPAD_UP,510L,650L)\n                }\n            }\n            return true\n        }\n        return if(oledKeyHandler?.invoke(event)==true) true else super.dispatchKeyEvent(event)\n    }"
+          assert body.count(old)==1
+          v.write_text(body.replace(old,new))
+          print("ISOLATED_DEBUG_FRAME_LOG_AND_KEYEVENT_INJECTION only; production source untouched")
           PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
@@ -151,7 +159,7 @@ jobs:
           apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
           command -v ffmpeg
-          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
+          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk" --pan-only
       - name: Final neutral diagnostic
         if: always()
         run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true

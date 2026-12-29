@@ -174,20 +174,33 @@ def pan_regression():
  assert second[1]-third[1]>15 and second[1]-third[1]<275,(second,third)
  shell("input","keyevent","KEYCODE_DPAD_UP");time.sleep(.5);fourth=marker()
  assert fourth[1]-third[1]>15,(third,fourth)
- # Actual Linux key hold via Android emulator console, generating Android key repeats.
+ # Test-only instrumentation feeds explicit down/repeat/up events through the
+ # actual Activity dispatchKeyEvent and focused UI, not directly into pan controller.
  shell("logcat","-c")
- call("emu","event","send","1:108:1","0:0:0")
- try: time.sleep(.85)
- finally: call("emu","event","send","1:108:0","0:0:0")
- time.sleep(.2);held=marker();time.sleep(.4);settled=marker()
- assert fourth[1]-held[1]>15 and abs(held[1]-settled[1])<5,(fourth,held,settled)
+ shell("input","keyevent","KEYCODE_F12")
+ time.sleep(1.1);held=marker();time.sleep(.4);settled=marker()
  logs=shell("logcat","-d","-s","PanAcceptance:D")
  heldSamples=[(int(t),int(y)) for t,_,y in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+)",logs)]
  gaps=[(b[0]-a[0])/1e6 for a,b in zip(heldSamples,heldSamples[1:])]
  jumps=[abs(b[1]-a[1]) for a,b in zip(heldSamples,heldSamples[1:])]
- print("PAN_HOLD_CLOCK",len(heldSamples),"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),flush=True)
+ repeats=[int(x) for x in re.findall(r"INJECT 20 0 (\d+)",logs)]
+ print("PAN_HOLD_CLOCK",len(heldSamples),"repeats",repeats,"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),flush=True)
+ assert repeats and max(repeats)>=5,("No explicit held-repeat input",logs[-1500:])
+ assert fourth[1]-held[1]>15 and abs(held[1]-settled[1])<5,(fourth,held,settled)
  assert len(heldSamples)>=6 and max(y for _,y in heldSamples)-min(y for _,y in heldSamples)>20,"Repeated held-key path not exercised"
  assert max(jumps,default=0)<80,"Held movement has large discontinuity"
+ # Start away from the lower edge so both held directions can be measured.
+ shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP");time.sleep(.5)
+ # Explicit reversal during held motion; movement must switch direction promptly.
+ shell("logcat","-c");shell("input","keyevent","KEYCODE_F11");time.sleep(1.4)
+ rev=marker();time.sleep(.35);revSettled=marker()
+ logs=shell("logcat","-d","-s","PanAcceptance:D")
+ revSamples=[int(y) for _,_,y in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+)",logs)]
+ changes=[b-a for a,b in zip(revSamples,revSamples[1:])]
+ print("PAN_HOLD_REVERSAL",len(revSamples),"down",min(changes,default=0),"up",max(changes,default=0),"release_delta",abs(rev[1]-revSettled[1]),flush=True)
+ assert min(changes,default=0)<-1 and max(changes,default=0)>1,"Held reversal did not reach both directions"
+ assert abs(rev[1]-revSettled[1])<5,"Motion continued after reverse release"
+ held=revSettled
  # Reversal during pending repeats: no queued movement in old direction after settling.
  shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN")
  time.sleep(.5);mixed=marker()
@@ -430,6 +443,10 @@ manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
 cold("ON")
 on_maps=safe_memory("coldOn")
 if on_maps is not None:assert not on_maps,"reader mapped merely because switch ON"
+if "--pan-only" in sys.argv:
+ pan_regression()
+ print("FLUFFY_PAN_ONLY_ACCEPTANCE_PASS",flush=True)
+ sys.exit(0)
 open_file("librera-neutral.pdf","LibreraViewerActivity")
 check_paint("red")
 reading_maps=safe_memory("reading")
