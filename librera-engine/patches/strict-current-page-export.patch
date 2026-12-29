@@ -1,35 +1,208 @@
 diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librera_1_28_5.c
 --- a/Builder/jni/libmupdf_librera_1_28_5.c
 +++ b/Builder/jni/libmupdf_librera_1_28_5.c
-@@ -2543,10 +2543,14 @@
+@@ -2494,6 +2494,177 @@
+     }
+ }
+ 
++/* Strict source-page mode only. Render compact graphic regions from the actual
++ * original page, including overlapping labels; never approximate vector paths.
++ * The label markup is a validation ledger and is removed from the visual EPUB. */
++#define PAGE_WRAP_MAX_BLOCKS 512
++#define PAGE_WRAP_MAX_REGIONS 32
++#define PAGE_WRAP_MAX_PIXELS 8000000
++
++static int page_wrap_near(fz_rect a, fz_rect b, float gap)
++{
++    return a.x0 <= b.x1 + gap && b.x0 <= a.x1 + gap &&
++           a.y0 <= b.y1 + gap && b.y0 <= a.y1 + gap;
++}
++
++static int page_wrap_intersects(fz_rect a, fz_rect b)
++{
++    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
++}
++
++static int page_wrap_render_region(fz_context *ctx, fz_output *out,
++        fz_page *page, fz_rect rect, long *pixels, size_t *compressed)
++{
++    fz_pixmap *pix = NULL;
++    fz_device *draw = NULL;
++    fz_buffer *png = NULL;
++    fz_var(pix); fz_var(draw); fz_var(png);
++    float scale = 3.0f;
++    fz_irect ibox;
++    long area;
++    for (;;) {
++        ibox = fz_round_rect(fz_transform_rect(rect, fz_scale(scale, scale)));
++        long w = (long)ibox.x1 - ibox.x0, h = (long)ibox.y1 - ibox.y0;
++        if (w <= 0 || h <= 0) return 0;
++        area = w * h;
++        if (w <= 2400 && h <= 2400 && area <= 4000000) break;
++        scale *= 0.75f;
++        if (scale < 0.5f) return 0;
++    }
++    if (area > PAGE_WRAP_MAX_PIXELS - *pixels) return 0;
++    int ok = 0;
++    fz_var(ok);
++    fz_try(ctx) {
++        pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), ibox, NULL, 0);
++        fz_clear_pixmap_with_value(ctx, pix, 255);
++        draw = fz_new_draw_device(ctx, fz_scale(scale, scale), pix);
++        fz_run_page(ctx, page, draw, fz_identity, NULL);
++        fz_close_device(ctx, draw);
++        png = fz_new_buffer_from_pixmap_as_png(ctx, pix, fz_default_color_params);
++        unsigned char *bytes = NULL;
++        size_t len = fz_buffer_storage(ctx, png, &bytes);
++        if (len > 0 && len <= 12U*1024U*1024U - *compressed) {
++            fz_write_string(ctx, out, "<image-begin>data:image/png;base64,");
++            fz_write_base64_buffer(ctx, out, png, 0);
++            fz_write_string(ctx, out, "<image-end><br/>");
++            *pixels += area;
++            *compressed += len;
++            ok = 1;
++        }
++    }
++    fz_always(ctx) {
++        fz_drop_buffer(ctx, png);
++        fz_drop_device(ctx, draw);
++        fz_drop_pixmap(ctx, pix);
++    }
++    fz_catch(ctx) { fz_rethrow(ctx); }
++    return ok;
++}
++
++static int page_wrap_export_graphics(fz_context *ctx, fz_output *out,
++        fz_stext_page *text, fz_page *original)
++{
++    fz_stext_block *blocks[PAGE_WRAP_MAX_BLOCKS];
++    fz_rect rects[PAGE_WRAP_MAX_BLOCKS], groups[PAGE_WRAP_MAX_BLOCKS];
++    int owner[PAGE_WRAP_MAX_BLOCKS], active[PAGE_WRAP_MAX_BLOCKS], emitted[PAGE_WRAP_MAX_BLOCKS];
++    int n = 0, seen = 0, has_background = 0;
++    uint32_t background = 0xffffffffU;
++    fz_rect page = text->mediabox;
++    float pw = page.x1 - page.x0, ph = page.y1 - page.y0;
++    if (!(pw > 0 && ph > 0 && pw < 100000 && ph < 100000)) return 0;
++    float gap = (pw < ph ? pw : ph) * .012f;
++    if (gap < 3) gap = 3;
++    if (gap > 9) gap = 9;
++
++    /* Each graphical block starts as a candidate region. A flat opaque background
++     * drawn before content is metadata, not a full-page graphic. */
++    for (fz_stext_block *b = text->first_block; b; b = b->next) {
++        if (n >= PAGE_WRAP_MAX_BLOCKS) return 0;
++        if (b->type != FZ_STEXT_BLOCK_TEXT && b->type != FZ_STEXT_BLOCK_IMAGE &&
++            b->type != FZ_STEXT_BLOCK_VECTOR) return 0;
++        if (!seen && b->type == FZ_STEXT_BLOCK_VECTOR &&
++            (b->u.v.flags & FZ_STEXT_VECTOR_IS_RECTANGLE) &&
++            !(b->u.v.flags & FZ_STEXT_VECTOR_IS_STROKED) &&
++            (b->u.v.argb >> 24) == 255 &&
++            b->bbox.x0 <= page.x0+1 && b->bbox.y0 <= page.y0+1 &&
++            b->bbox.x1 >= page.x1-1 && b->bbox.y1 >= page.y1-1) {
++            background = b->u.v.argb;
++            has_background = 1;
++            continue;
++        }
++        seen = 1;
++        if (b->type == FZ_STEXT_BLOCK_TEXT &&
++            (!b->u.t.first_line || !b->u.t.first_line->first_char ||
++             !b->u.t.last_line || !b->u.t.last_line->last_char)) return 0;
++        fz_rect rect = fz_intersect_rect(fz_expand_rect(b->bbox, 1.25f), page);
++        if (fz_is_empty_rect(rect) || !(rect.x0 < rect.x1 && rect.y0 < rect.y1)) return 0;
++        blocks[n] = b; rects[n] = groups[n] = rect; emitted[n] = 0;
++        active[n] = b->type != FZ_STEXT_BLOCK_TEXT;
++        owner[n] = active[n] ? n : -1;
++        ++n;
++    }
++
++    /* Connected graphics, raster elements and labels within a region are one
++     * rendered figure. Expand to complete text blocks, then merge again until
++     * nothing overlaps; no crop can partially swallow a text block. */
++    for (int round = 0; round <= n; ++round) {
++        int changed = 0;
++        for (int a = 0; a < n; ++a) if (active[a]) {
++            for (int b = a+1; b < n; ++b) if (active[b] && page_wrap_near(groups[a], groups[b], gap)) {
++                groups[a] = fz_union_rect(groups[a], groups[b]);
++                active[b] = 0;
++                for (int k = 0; k < n; ++k) if (owner[k] == b) owner[k] = a;
++                changed = 1;
++            }
++        }
++        for (int k = 0; k < n; ++k) if (owner[k] < 0) {
++            for (int a = 0; a < n; ++a) if (active[a] && page_wrap_intersects(rects[k], groups[a])) {
++                owner[k] = a;
++                groups[a] = fz_union_rect(groups[a], rects[k]);
++                changed = 1;
++                break;
++            }
++        }
++        if (!changed) break;
++        if (round == n) return 0;
++    }
++
++    int regions = 0, text_outside = 0;
++    for (int k = 0; k < n; ++k) {
++        if (owner[k] < 0 && blocks[k]->type == FZ_STEXT_BLOCK_TEXT) ++text_outside;
++        if (active[k]) {
++            float area = (groups[k].x1-groups[k].x0)*(groups[k].y1-groups[k].y0);
++            /* A full-page frame/complex overlap cannot be represented safely as
++             * an independent figure. Keep the original rather than rasterizing
++             * an entire page and calling it text reflow. */
++            if (++regions > PAGE_WRAP_MAX_REGIONS || area > pw*ph*.70f) return 0;
++        }
++    }
++    if (!text_outside) return 0;
++    if (has_background && background != 0xffffffffU)
++        fz_write_printf(ctx, out, "<page-background>%06x</page-background>", background & 0xffffffU);
++
++    long pixels = 0;
++    size_t compressed = 0;
++    for (int k = 0; k < n; ++k) {
++        int g = owner[k];
++        if (g >= 0) {
++            if (!emitted[g]) {
++                if (!page_wrap_render_region(ctx, out, original, groups[g], &pixels, &compressed)) return 0;
++                emitted[g] = 1;
++            }
++            if (blocks[k]->type == FZ_STEXT_BLOCK_TEXT) {
++                fz_write_string(ctx, out, "<graphic-text-begin>");
++                fz_print_stext_block_as_html_my(ctx, out, blocks[k]);
++                fz_write_string(ctx, out, "<graphic-text-end>");
++            }
++        } else {
++            fz_print_stext_block_as_html_my(ctx, out, blocks[k]);
++        }
++    }
++    return 1;
++}
++
+ JNIEXPORT jbyteArray
+ 
+   JNICALL
+@@ -2543,9 +2714,10 @@
  
          fz_stext_options opts = { 0 };
  
 -        if (jopts == 4) {
--            opts.flags = FZ_STEXT_PRESERVE_IMAGES;
--        }
--
 +        if (jopts == 4 || jopts == 5) {
-+            opts.flags = FZ_STEXT_PRESERVE_IMAGES;
-+        }
-+        /* Fork's strict current-page export only. Keep the original whole-book mode unchanged. */
-+        if (jopts == 5) {
-+            opts.flags |= FZ_STEXT_COLLECT_VECTORS;
-+        }
-+
+             opts.flags = FZ_STEXT_PRESERVE_IMAGES;
+         }
++        if (jopts == 5) opts.flags |= FZ_STEXT_COLLECT_VECTORS;
+ 
          text = fz_new_stext_page(ctx, fz_bound_page(ctx, page->page));
  
-         dev = fz_new_stext_device(ctx, text, &opts);
-@@ -2558,22 +2562,46 @@
+@@ -2561,19 +2733,22 @@
+         buf = fz_new_buffer(ctx, 256);
+         out = fz_new_output_with_buffer(ctx, buf);
  
-         // fz_analyze_text(ctx, sheet, text);
- 
--        buf = fz_new_buffer(ctx, 256);
--        out = fz_new_output_with_buffer(ctx, buf);
--
 -        fz_print_stext_page_as_html_my(ctx, out, text, page->number);
--        fz_close_output(ctx, out);
--
++        int accepted = 1;
++        if (jopts == 5)
++            accepted = page_wrap_export_graphics(ctx, out, text, page->page);
++        else
++            fz_print_stext_page_as_html_my(ctx, out, text, page->number);
+         fz_close_output(ctx, out);
+ 
 -        // fz_drop_output(ctx, out);
 -        // out = NULL;
 -
@@ -40,41 +213,10 @@ diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librer
 -        if (bArray == NULL)
 -            fz_throw(ctx, FZ_ERROR_GENERIC, "Failed to make byteArray");
 -        (*env)->SetByteArrayRegion(env, bArray, 0, len, (const jbyte*)data);
-+        int unsupported = 0;
-+        if (jopts == 5) {
-+            for (fz_stext_block *block = text->first_block; block; block = block->next) {
-+                if (block->type == FZ_STEXT_BLOCK_TEXT || block->type == FZ_STEXT_BLOCK_IMAGE)
-+                    continue;
-+                /* A solid white sheet background is not content. Other vector/grid/structure
-+                 * blocks cannot be represented faithfully by the existing HTML exporter. */
-+                if (block->type == FZ_STEXT_BLOCK_VECTOR &&
-+                    (block->u.v.flags & FZ_STEXT_VECTOR_IS_RECTANGLE) &&
-+                    !(block->u.v.flags & FZ_STEXT_VECTOR_IS_STROKED) &&
-+                    block->u.v.argb == 0xffffffffU &&
-+                    block->bbox.x0 <= text->mediabox.x0 + 1.0f &&
-+                    block->bbox.y0 <= text->mediabox.y0 + 1.0f &&
-+                    block->bbox.x1 >= text->mediabox.x1 - 1.0f &&
-+                    block->bbox.y1 >= text->mediabox.y1 - 1.0f)
-+                    continue;
-+                unsupported = 1;
-+                break;
-+            }
-+        }
-+        if (unsupported) {
++        if (!accepted) {
 +            bArray = (*env)->NewByteArray(env, 0);
 +        } else {
-+            buf = fz_new_buffer(ctx, 256);
-+            out = fz_new_output_with_buffer(ctx, buf);
-+
-+            fz_print_stext_page_as_html_my(ctx, out, text, page->number);
-+            fz_close_output(ctx, out);
-+
-+            // fz_drop_output(ctx, out);
-+            // out = NULL;
-+
 +            len = fz_buffer_storage(ctx, buf, &data);
-+
-+            // bArray = (*env)->NewByteArray(env, buf->len);
 +            bArray = (*env)->NewByteArray(env, len);
 +            if (bArray == NULL)
 +                fz_throw(ctx, FZ_ERROR_GENERIC, "Failed to make byteArray");

@@ -7,6 +7,37 @@ subprocess.run(["git","-C",str(root),"apply","--check",str(strict_patch)],check=
 subprocess.run(["git","-C",str(root),"apply",str(strict_patch)],check=True)
 subprocess.run(["git","-C",str(root),"diff","--check"],check=True)
 print("LIBRERA_STRICT_PAGE_TEST_PATCH",hashlib.sha256(strict_patch.read_bytes()).hexdigest(),flush=True)
+# Test-only comparison with the exact Dual21 vector gate; no content/URLs.
+native_file=root/"Builder/jni/libmupdf_librera_1_28_5.c"
+source=native_file.read_text()
+old="    int n = 0, seen = 0, has_background = 0;"
+new=old+'''
+    int previous_rejected=0, vectors=0, images=0, texts=0;
+    for(fz_stext_block *b=text->first_block;b;b=b->next){
+        if(b->type==FZ_STEXT_BLOCK_TEXT){++texts;continue;}
+        if(b->type==FZ_STEXT_BLOCK_IMAGE){++images;continue;}
+        if(b->type==FZ_STEXT_BLOCK_VECTOR)++vectors;
+        if(b->type==FZ_STEXT_BLOCK_VECTOR &&
+            (b->u.v.flags & FZ_STEXT_VECTOR_IS_RECTANGLE) &&
+            !(b->u.v.flags & FZ_STEXT_VECTOR_IS_STROKED) &&
+            b->u.v.argb==0xffffffffU &&
+            b->bbox.x0<=text->mediabox.x0+1.0f && b->bbox.y0<=text->mediabox.y0+1.0f &&
+            b->bbox.x1>=text->mediabox.x1-1.0f && b->bbox.y1>=text->mediabox.y1-1.0f)continue;
+        previous_rejected=1;
+    }
+    INFO("PAGE_WRAP_OLD_GATE rejected=%d vectors=%d images=%d texts=%d",previous_rejected,vectors,images,texts);
+'''
+assert source.count(old)==1
+source=source.replace(old,new)
+old="    if (!text_outside) return 0;"
+new=old+'''
+    int label_blocks=0;
+    for(int k=0;k<n;++k)if(owner[k]>=0 && blocks[k]->type==FZ_STEXT_BLOCK_TEXT)++label_blocks;
+    INFO("PAGE_WRAP_GROUPS regions=%d outside=%d label_blocks=%d background=%d",regions,text_outside,label_blocks,has_background);
+'''
+assert source.count(old)==1
+native_file.write_text(source.replace(old,new))
+
 p = root / "Builder/link_to_mupdf_1.28.5.sh"
 s = p.read_text()
 def patch(old,new):

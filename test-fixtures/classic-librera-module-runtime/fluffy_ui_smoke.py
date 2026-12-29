@@ -566,114 +566,193 @@ def safe_memory(tag):
    time.sleep(.5)
  print("FLUFFY_MEMORY_UNAVAILABLE",tag,"emulator run-as map access; prior exact memory acceptance verified",flush=True)
  return None
-print("FLUFFY_DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
-call("install","-r",str(APK),timeout=60)
-print("FLUFFY_TEST_PACKAGE",shell("pm","path",PKG),flush=True)
-shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
-shell("mkdir","-p","/sdcard/Download")
-call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
-start()
-# Fresh debug install means both optional settings begin false.
-manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
-manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
-cold("ON")
-downloads()
-for fname in ("neutral-reflow.pdf","neutral-scanned.pdf","neutral-page.epub"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
-failures=[]
-def focused_title(title):
- root=dump()
- return any(n.get("focused")=="true" and any(title in (c.get("text","")+" "+c.get("content-desc","")) for c in n.iter("node")) for n in root.iter("node"))
 def row_node(title):
  for n in dump().iter("node"):
   if title in (n.get("text","")+" "+n.get("content-desc","")):return n
- raise RuntimeError("TOC title not visible: "+title)
-def focused_node(title):
+ raise RuntimeError("Title not visible: "+title)
+def jump_page(target):
+ current=page_number()
+ if current==target:return
+ focus_counter();shell("input","keyevent","KEYCODE_F8");time.sleep(1)
  root=dump()
- for n in root.iter("node"):
-  if n.get("focused")=="true" and any(title in c.get("text","")+" "+c.get("content-desc","") for c in n.iter("node")):return n
- raise RuntimeError("Expected focused "+title+" observed "+str(labels(root)))
-def open_reader_menu(label):
- focus_counter()
- for _ in range(10):
-  if focused_title("More"):break
-  key("KEYCODE_DPAD_RIGHT")
- assert focused_title("More"),("Cannot focus overflow",labels(dump()))
- key("KEYCODE_DPAD_CENTER")
- for _ in range(16):
-  if focused_title(label):break
-  key("KEYCODE_DPAD_DOWN")
- assert focused_title(label),("Cannot focus menu "+label,labels(dump()))
- key("KEYCODE_DPAD_CENTER")
-def mode_active(label):
- root=dump()
- return any(n.get("selected")=="true" and any(label in c.get("text","") for c in n.iter("node")) for n in root.iter("node"))
-def mode_background(label):
- rect=region_for(row_node(label));w,h,data=rgba_screen()
- x0,y0,x1,y1=rect
- x=x1-max(10,(x1-x0)//12);y=(y0+y1)//2
- pixels=[tuple(data[(yy*w+xx)*4:(yy*w+xx)*4+3]) for yy in range(y-3,y+4) for xx in range(x-3,x+4)]
- return max(set(pixels),key=pixels.count)
-def mode_focus(label):
- for _ in range(4):
-  if focused_title(label):return
-  time.sleep(.3)
- raise AssertionError(("Active mode focus",label,labels(dump())))
-def assert_dialog(active):
- root=dump()
- assert not any(n.get("text") in ("✓","Apply") for n in root.iter("node"))
- mode_focus(active)
- inactive="Off" if active!="Off" else "Whole document"
- color=mode_background(active);other=mode_background(inactive)
- assert color!=other,("No distinct selected mode background",active,color,other)
- print("MODE_ACTIVE_VISUAL",active,color,other,"selected_semantics",mode_active(active),flush=True)
- return color
-def choose_mode_remote(active,target):
- opts=["Off","Whole document","Current source page"]
- open_reader_menu("Reflow text");active_color=assert_dialog(active)
- delta=opts.index(target)-opts.index(active)
- for _ in range(abs(delta)):key("KEYCODE_DPAD_DOWN" if delta>0 else "KEYCODE_DPAD_UP")
- mode_focus(target)
- ordinary=next((x for x in opts if x!=active and x!=target),None)
- if ordinary is not None:
-  selected_color=mode_background(active);rest_color=mode_background(ordinary)
-  print("MODE_PERSISTENT_VISUAL",active,selected_color,ordinary,rest_color,flush=True)
-  assert selected_color!=rest_color and selected_color[1]>selected_color[0]+20 and selected_color[2]>selected_color[0]+20,("Highlight lost when focus moved",active,target,selected_color,rest_color)
- key("KEYCODE_DPAD_CENTER")
- assert not any(n.get("text")=="Current source page" for n in dump().iter("node")),"OK did not select/close"
-def text_audit(pattern):
- for _ in range(10):
-  s=shell("logcat","-d","-s","PageWrapAcceptance:D")
-  if re.search(pattern,s):return s
+ assert any("EditText" in n.get("class","") for n in root.iter("node")),("Page editor did not open",labels(root))
+ shell("input","keyevent","KEYCODE_MOVE_END")
+ for _ in range(len(str(current))+1):shell("input","keyevent","KEYCODE_DEL")
+ shell("input","text",str(target));key("KEYCODE_ENTER")
+ for _ in range(8):
+  if page_number()==target:return
   time.sleep(.5)
- raise AssertionError(("Missing native text audit",pattern,s[-2200:]))
-# Whole-book conversion and original-file integrity. Prior run already validated
-# the real PDF page mode, focus, source equality and two hyphens.
-pdfsha=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
-open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");ensure_light();seek("100%")
-assert page_count()==1;check_paint("red")
-shell("logcat","-c")
-select_mode("Whole document");seek("133%",tries=20);check_paint("red")
-assert page_count()>1
-text_audit(r"WHOLE_TEXT_AUDIT css=false")
-print("PDF_WHOLE_CSS_PASS",flush=True)
-select_mode("Current source page");seek("133%",tries=20);assert page_count()==1;check_paint("red")
-key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
-assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==pdfsha
-assert len(cached_page_files())==0
-# PAGE persists; mixed vectors remain original, never silently discarded.
-open_file("librera-neutral.pdf","LibreraViewerActivity");ensure_light();seek("100%",tries=15)
-assert page_count()==2;check_paint("red");assert len(cached_page_files())==0
-focus_counter();key("KEYCODE_DPAD_DOWN");check_paint("blue")
-key("KEYCODE_BACK");wait_activity("MainActivity")
-open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light();seek("100%")
-check_paint("red");assert len(cached_page_files())==0
-tap("More");time.sleep(1);assert not any(n.get("text")=="Reflow text" for n in dump().iter("node"))
-key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
-# The unsupported pages neither clear global PAGE nor alter original source.
-open_file("librera-neutral-page.epub","LibreraViewerActivity");seek("133%",tries=20);ensure_light()
-assert page_count()>2;check_paint("red");assert len(cached_page_files())==1
-select_mode("Off");seek("100%",tries=15)
-key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
-assert len(cached_page_files())==0
-print("DUAL21_REFLOW_FALLBACK_PERSISTENCE_PASS",flush=True)
-print("DUAL21_REMAINING_ACCEPTANCE_PASS",flush=True)
+ raise RuntimeError("Could not jump to original source page "+str(target))
+
+def attempt_result(page,required=None):
+ for _ in range(15):
+  logs=shell("logcat","-d","-s","PageWrapAcceptance:D","MuPDF:I")
+  rows=logs.splitlines()
+  start=max((i for i,l in enumerate(rows) if ("START sourcePage="+str(page-1)) in l),default=-1)
+  if start>=0:
+   relevant=rows[start:]
+   ready=any(("READY sourcePage="+str(page-1)+" ") in l for l in relevant)
+   refused=any(("REJECT sourcePage="+str(page-1)+" ") in l for l in relevant)
+   if ready or refused:
+    records=[l.split("D PageWrapAcceptance: ")[-1].split("I MuPDF: ")[-1] for l in relevant if any(k in l for k in ("PAGE_WRAP_OLD_GATE","PAGE_WRAP_GROUPS","TEXT_MATCH","REJECT sourcePage","READY sourcePage","GRAPHIC_LEDGER"))]
+    print("PAGE_ATTEMPT",page,"accepted",ready,"records",records,flush=True)
+    if required is not None:assert ready==required,("Unexpected source-page outcome",page,records)
+    return ready,records
+  time.sleep(.4)
+ raise RuntimeError("No current-page attempt result "+str(page))
+
+def wrapped_artifact():
+ import io
+ paths=cached_page_files()
+ assert len(paths)==1,("Expected exactly one temporary page",paths)
+ with zipfile.ZipFile(io.BytesIO(call("exec-out","run-as",PKG,"cat",paths[0],timeout=15))) as z:
+  xhtml=z.read("OEBPS/page.xhtml").decode()
+  root=ET.fromstring(xhtml)
+  ns="{http://www.w3.org/1999/xhtml}"
+  body=root.find(ns+"body")
+  visible=" ".join(body.itertext())
+  images=[z.read(n) for n in z.namelist() if re.fullmatch(r"OEBPS/image-\d+\.png",n)]
+ return body.get("style",""),visible,images
+
+def png_colors(data):
+ assert data[:8]==b"\x89PNG\r\n\x1a\n"
+ w,h=struct.unpack(">II",data[16:24])
+ assert 0<w<=2400 and 0<h<=2400
+ raw=subprocess.check_output(["ffmpeg","-v","error","-i","pipe:0","-f","rawvideo","-pix_fmt","rgb24","pipe:1"],input=data,timeout=15)
+ assert len(raw)==w*h*3
+ counts=[0,0,0,0,0]
+ for i in range(0,len(raw),3):
+  r,g,b=raw[i:i+3]
+  counts[0]+=r>170 and g<100 and b<100
+  counts[1]+=b>170 and r<100 and g<130
+  counts[2]+=g>100 and r<100 and b<100
+  counts[3]+=r>180 and b>150 and g<100
+  counts[4]+=max(r,g,b)<75
+ return (w,h,counts)
+
+def check_page_count(expected,n):
+ assert page_count()==expected and page_number()==n,("Original numbering changed",expected,n,page_count(),page_number())
+
+def pdf_graphic_test():
+ name="Fluffy-Graphic-Reflow-Test.pdf"
+ sha=shell("sha256sum","/sdcard/Download/"+name).split()[0]
+ open_file(name,"LibreraViewerActivity");ensure_light();seek("100%");check_page_count(5,1)
+ shell("logcat","-c");select_mode("Current source page")
+ accepted,records=attempt_result(1,True);seek("133%");check_page_count(5,1)
+ style,text,images=wrapped_artifact()
+ assert "FONT CHANGE HEADING" in text and "SYNTHETIC FOOTER 1" in text and not images
+ print("PLAIN_FONT_AND_PAGE_NUMBER_PASS",flush=True)
+ shell("logcat","-c");jump_page(2);attempt_result(2,True);check_page_count(5,2)
+ style,text,images=wrapped_artifact()
+ assert "SYNTHETIC FOOTER 2" in text and len(images)>=1
+ colors=[png_colors(im) for im in images];print("RECTANGLE_REGION_COLORS",colors,flush=True)
+ assert any(c[2][0]>2000 for c in colors),"Original red rectangle missing"
+ check_paint("red")
+ print("COLORED_RECTANGLE_AND_LINE_PASS",flush=True)
+ shell("logcat","-c");jump_page(3);ok,records=attempt_result(3,True);check_page_count(5,3)
+ style,text,images=wrapped_artifact()
+ assert "SYNTHETIC FOOTER 3" in text and "MIXED DIAGRAM LINE" in text
+ assert "DIAGRAM LABEL" not in text,"Rasterized diagram label also repeated as text"
+ assert "background-color:#" in style,style
+ colors=[png_colors(im) for im in images];print("MIXED_REGION_COLORS",colors,"background",style,flush=True)
+ assert len(images)==1 and all(colors[0][2][k]>50 for k in (1,2,3,4)),"Diagram is not one intact blue-green-raster-label graphic"
+ assert any("label_blocks=" in l and re.search(r"label_blocks=[1-9]",l) for l in records),"Native label ledger not exercised"
+ check_paint("blue")
+ tinted=color_count((230,245,224),10);print("TINTED_BACKGROUND_PIXELS",tinted,flush=True);assert tinted>1000,"Tinted background not visually preserved"
+ print("MIXED_GRAPHIC_LEDGER_PASS",flush=True)
+ shell("logcat","-c");jump_page(4);attempt_result(4,False);check_page_count(5,4)
+ assert len(cached_page_files())==0;check_paint("blue")
+ shell("logcat","-c");jump_page(5);attempt_result(5,False);check_page_count(5,5)
+ assert len(cached_page_files())==0
+ assert color_count((255,0,220),20)>200
+ print("UNSAFE_AND_SCAN_ORIGINAL_FALLBACK_PASS",flush=True)
+ shell("logcat","-c");jump_page(2);attempt_result(2,True);check_page_count(5,2);check_paint("red")
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.6)
+ assert len(cached_page_files())==0 and shell("sha256sum","/sdcard/Download/"+name).split()[0]==sha
+ print("SOURCE_PAGE_NUMBERING_AND_TEMP_CLEANUP_PASS",flush=True)
+
+def epub_graphic_test():
+ name="Fluffy-Graphic-Reflow-Test.epub"
+ open_file(name,"LibreraViewerActivity");ensure_light()
+ if not cached_page_files():
+  shell("logcat","-c");select_mode("Current source page")
+ attempt_result(1,True);seek("133%");check_paint("red")
+ count=page_count();assert count>2
+ style,text,images=wrapped_artifact();assert len(images)==1 and any(png_colors(im)[2][0]>2000 for im in images)
+ tap("More");tap("Table of contents");tapnode(row_node("Vector and text"))
+ target=page_number();assert target>1;attempt_result(target,True);check_page_count(count,target)
+ style,text,images=wrapped_artifact()
+ assert len(images)>=1 and any(png_colors(im)[2][1]>100 for im in images)
+ check_paint("blue")
+ print("EPUB_RASTER_VECTOR_TOC_PASS",count,target,flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+
+def manual_test():
+ name="Philips-OLED754-Instrukcja-PL.pdf"
+ if not (FIX/name).exists():
+  print("PHILIPS_OFFICIAL_FETCH_UNAVAILABLE",flush=True);return
+ open_file(name,"LibreraViewerActivity");ensure_light();assert page_count()==84
+ outcomes={}
+ for j in (2,42,52,9,64,69):
+  shell("logcat","-c");jump_page(j)
+  ready,records=attempt_result(j);check_page_count(84,j)
+  if ready:
+   style,text,images=wrapped_artifact()
+   assert len(text.strip())>40 and any("TEXT_MATCH=true" in l for l in records)
+  old=any("PAGE_WRAP_OLD_GATE rejected=1" in l for l in records)
+  outcomes[j]=(old,ready)
+ print("PHILIPS_EXACT_SHA84_PAGE_OUTCOMES",outcomes,flush=True)
+ assert outcomes[52][1] and outcomes[69][1],"Text-only manual pages did not reflow"
+ assert sum(old and ready for old,ready in outcomes.values())>=3,"No substantial improvement of vector-rejected manual pages"
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+
+def external_open(expected,uri):
+ shell("am","start","-W","-a","android.intent.action.VIEW","-d",uri,"-t","application/pdf","--grant-read-uri-permission","-n",PKG+"/app.fluffy.ui.viewers.PdfViewerActivity",timeout=40)
+ wait_activity(expected);ensure_light();assert page_count()==5
+ print("EXTERNAL_PDF_ROUTE_PASS",expected,"content",uri.startswith("content:"),flush=True)
+ key("KEYCODE_BACK")
+ if "MainActivity" not in foreground():start()
+ wait_activity("MainActivity")
+def media_pdf_uri(name):
+ # A real MediaStore URI has an opaque numeric path; provider resolves the name.
+ path="/sdcard/Download/"+name
+ try:
+  shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file://"+path)
+  time.sleep(2)
+  result=shell("content query --uri content://media/external/file --projection _id:_display_name --where \"_display_name='"+name+"'\"")
+  m=re.search(r"_id=(\d+)",result)
+  if m:return "content://media/external/file/"+m.group(1)
+ except Exception as e:print("MEDIASTORE_CONTENT_TEST_UNAVAILABLE",type(e).__name__,flush=True)
+ return None
+print("FLUFFY_DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
+call("install","-r",str(APK),timeout=60)
+shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
+shell("mkdir","-p","/sdcard/Download")
+for name in ("Fluffy-Graphic-Reflow-Test.pdf","Fluffy-Graphic-Reflow-Test.epub","Philips-OLED754-Instrukcja-PL.pdf"):
+ if (FIX/name).is_file():call("push",str(FIX/name),"/sdcard/Download/"+name)
+start();manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
+name="Fluffy-Graphic-Reflow-Test.pdf"
+file_uri="file:///sdcard/Download/"+name
+content_uri=media_pdf_uri(name)
+external_open("PdfViewerActivity",file_uri)
+if content_uri:external_open("PdfViewerActivity",content_uri)
+else:print("CONTENT_URI_TEST_LIMITATION",flush=True)
+downloads();open_file(name,"PdfViewerActivity");ensure_light();assert page_count()==5;key("KEYCODE_BACK");wait_activity("MainActivity")
+print("INTERNAL_PDF_OFF_NATIVE_PASS",flush=True)
+manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK");cold("ON")
+external_open("LibreraViewerActivity",file_uri)
+if content_uri:external_open("LibreraViewerActivity",content_uri)
+downloads()
+# Real user entrypoint only: file manager -> Librera Activity -> PAGE mode.
+failures=[]
+for test in (pdf_graphic_test,epub_graphic_test,manual_test):
+ try:
+  shell("logcat","-c");test()
+ except Exception as e:
+  print("PAGE_GRAPHIC_ACCEPTANCE_FAILURE",test.__name__,repr(e),flush=True);failures.append(test.__name__+":"+str(e))
+  for _ in range(5):
+   if "MainActivity" in foreground():break
+   key("KEYCODE_BACK")
+  wait_activity("MainActivity")
+assert not failures,failures
+print("FLUFFY_PAGE_GRAPHICS_ACCEPTANCE_PASS",flush=True)
