@@ -18,7 +18,9 @@ public final class MainActivity extends Activity {
     super.onCreate(b);
     view=new ImageView(this);view.setScaleType(ImageView.ScaleType.FIT_CENTER);setContentView(view);
     try {
-      Log.i("LibreraSmoke","NATIVE_VERSION="+MuPdfDocument.getFzVersion());
+      String nativeVersion=MuPdfDocument.getFzVersion();
+      Log.i("LibreraSmoke","NATIVE_VERSION="+nativeVersion);
+      check(nativeVersion.equals("1.28.5"),"wrong JNI version");
       render("neutral.pdf",1,"RED",false);
     } catch(Throwable e) {Log.e("LibreraSmoke","SMOKE_FAIL",e);}
   }
@@ -42,9 +44,9 @@ public final class MainActivity extends Activity {
         if(marker.equals("RED")? red>175&&green<110&&blue<110 : blue>175&&red<110&&green<110) colored++;
       }
       check(nonwhite>200,"blank page");if(!toc)check(colored>10000,"missing expected PDF color");
-      StringBuilder text=new StringBuilder();TextChar[][][][] blocks=MuPdfPage.text(d,p);
-      check(blocks!=null,"text blocks");
-      for(var block:blocks)if(block!=null)for(var line:block)if(line!=null)for(var span:line)if(span!=null)for(var ch:span)if(ch!=null)text.appendCodePoint(ch.c);
+      StringBuilder text=new StringBuilder();java.util.ArrayList<TextChar> chars=MuPdfPage.text116(d,p);
+      check(chars!=null,"text blocks");
+      for(TextChar ch:chars)if(ch!=null && Character.isValidCodePoint(ch.c))text.appendCodePoint(ch.c);
       check(text.toString().contains(marker),"missing expected text: "+marker);
       if(toc){
         long out=MuPdfOutline.open(d);check(out>0,"outline");

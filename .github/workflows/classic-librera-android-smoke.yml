@@ -7,7 +7,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,16 +26,22 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
-      - name: Prepare neutral fixtures and verified official stable release JNI
+      - name: Prepare neutral fixtures and build exact pinned source JNI
         run: |
           set -euo pipefail
           git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraSource"
           test "$(git -C "$RUNNER_TEMP/LibreraSource" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
           cp "$RUNNER_TEMP/LibreraSource/app/src/main/java/org/ebookdroid/droids/mupdf/codec/TextChar.java" test-fixtures/classic-librera-android/src/main/java/org/ebookdroid/droids/mupdf/codec/
-          curl --fail --silent --show-error --location --max-time 180 --output "$RUNNER_TEMP/librera.apk" https://github.com/foobnix/LibreraReader/releases/download/10.3.1/Librera.Fdroid-10.3.1-mupdf-uni.apk
-          echo "0750655d45cfbf92b92d23b534bfd40e83619f3c752fea68278918b768f25d28  $RUNNER_TEMP/librera.apk" | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$NDK/ndk-build"
+          mkdir -p "$HOME/.gradle"
+          echo "librera_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          echo "librera_fdroid_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          python3 test-fixtures/classic-librera-android/native_test.py "$RUNNER_TEMP/LibreraSource"
           mkdir -p test-fixtures/classic-librera-android/src/main/jniLibs/x86_64
-          unzip -p "$RUNNER_TEMP/librera.apk" lib/x86_64/libmupdf.so > test-fixtures/classic-librera-android/src/main/jniLibs/x86_64/libmupdf.so
+          cp "$RUNNER_TEMP/LibreraSource/Builder/mupdf-1.28.5-fdroid/platform/librera/libs/x86_64/libmupdf.so" test-fixtures/classic-librera-android/src/main/jniLibs/x86_64/libmupdf.so
           file test-fixtures/classic-librera-android/src/main/jniLibs/x86_64/libmupdf.so
           python3 test-fixtures/classic-librera-android/prepare_fixtures.py
       - name: Start ephemeral Android emulator (bounded and diagnostic)
