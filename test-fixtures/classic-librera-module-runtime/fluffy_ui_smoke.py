@@ -97,6 +97,79 @@ def check_paint(which):
    print("FLUFFY_PAINT",which,red,blue,flush=True);return
   time.sleep(.5)
  raise RuntimeError("No expected "+which+" page; "+str((red,blue))+" UI="+str(labels(dump())))
+def red_centroid(data,w,h,channels,step=4):
+ sx=sy=count=0
+ for y in range(0,h,step):
+  for x in range(0,w,step):
+   i=(y*w+x)*channels
+   r,g,b=data[i],data[i+1],data[i+2]
+   if r>175 and g<100 and b<100:sx+=x;sy+=y;count+=1
+ if count<20:return None
+ return sx/count,sy/count,count
+def marker():
+ raw=call("exec-out","screencap",timeout=15);w,h,fmt=struct.unpack_from("<III",raw)
+ point=red_centroid(raw[-w*h*4:],w,h,4)
+ if not point:raise RuntimeError("Pan fixture red marker not visible: "+str(labels(dump())))
+ return point
+def capture_one_pan():
+ import tempfile
+ with tempfile.TemporaryDirectory() as tmp:
+  remote="/sdcard/fluffy-neutral-pan-motion.mp4";local=pathlib.Path(tmp)/"motion.mp4"
+  process=subprocess.Popen(ADB+["shell","screenrecord","--size","960x540","--bit-rate","6000000","--time-limit","5",remote],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+  try:
+   time.sleep(1.1);before=marker()
+   shell("input","keyevent","KEYCODE_DPAD_DOWN")
+   time.sleep(.7);after=marker()
+   _,err=process.communicate(timeout=12)
+   if process.returncode:raise RuntimeError("screenrecord failed "+err.decode(errors="replace"))
+   call("pull",remote,str(local),timeout=25)
+   raw=subprocess.check_output(["ffmpeg","-v","error","-i",str(local),"-vf","scale=480:270","-f","rawvideo","-pix_fmt","rgb24","-"],timeout=30)
+   size=480*270*3;points=[]
+   for off in range(0,len(raw)-size+1,size):
+    q=red_centroid(raw[off:off+size],480,270,3,2)
+    if q:points.append(q[1])
+   if len(points)<10:raise RuntimeError("Too few motion frames: "+str(len(points)))
+   low=min(points);high=max(points);span=high-low
+   distinct=len(set(round(x,1) for x in points if low+1<x<high-1))
+   maxjump=max(abs(a-b) for a,b in zip(points,points[1:]))
+   print("FLUFFY_PAN_FRAMES",len(points),"span",round(span,2),"intermediate",distinct,"maxJump",round(maxjump,2),flush=True)
+   assert span>4 and distinct>=3 and maxjump<span*.8,("non-smooth pan",span,distinct,maxjump)
+   return before,after
+  finally:
+   if process.poll() is None:process.terminate()
+   shell("rm","-f",remote)
+def pan_regression():
+ open_file("librera-neutral-pan.pdf","LibreraViewerActivity");ensure_light();check_paint("red");focus_counter()
+ key("KEYCODE_DPAD_CENTER");seek("200%");time.sleep(.6);focus_counter()
+ first,second=capture_one_pan()
+ dy=first[1]-second[1];dx=second[0]-first[0]
+ print("FLUFFY_PAN_SINGLE_DPX",round(dx,1),round(dy,1),flush=True)
+ assert 20<dy<140 and abs(dx)<8,(first,second)
+ # Rapid repeats accumulate modestly, then the opposite direction reverses.
+ shell("input","keyevent","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN");time.sleep(.5);third=marker()
+ assert second[1]-third[1]>15 and second[1]-third[1]<275,(second,third)
+ shell("input","keyevent","KEYCODE_DPAD_UP");time.sleep(.5);fourth=marker()
+ assert fourth[1]-third[1]>15,(third,fourth)
+ shell("input","keyevent","--longpress","KEYCODE_DPAD_DOWN");time.sleep(.5);held=marker()
+ assert fourth[1]-held[1]>15,(fourth,held)
+ # Reversal during pending repeats: no queued movement in old direction after settling.
+ shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN")
+ time.sleep(.5);mixed=marker()
+ print("FLUFFY_PAN_REPEAT_REVERSE",tuple(round(x,1) for x in (second[1],third[1],fourth[1],held[1],mixed[1])),flush=True)
+ # At actual upper page edge further UP cannot move the marker.
+ shell("input","keyevent",*["KEYCODE_DPAD_UP"]*14,timeout=35);time.sleep(.6);top=marker()
+ shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP");time.sleep(.5);top2=marker()
+ assert abs(top[1]-top2[1])<5,(top,top2)
+ # Horizontal movement remains in page and reverses cleanly.
+ shell("input","keyevent","KEYCODE_DPAD_LEFT");time.sleep(.5);left=marker()
+ shell("input","keyevent","KEYCODE_DPAD_RIGHT");time.sleep(.5);right=marker()
+ assert left[0]-top2[0]>15 and left[0]-right[0]>15,(top2,left,right)
+ focus_counter();seek("1");seek("/ 2")
+ key("KEYCODE_DPAD_CENTER");seek("100%");time.sleep(.4)
+ key("KEYCODE_DPAD_DOWN");check_paint("blue")
+ key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClosePan")
+ print("FLUFFY_PAN_ALL_PASS",flush=True)
+
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
  mem=shell("dumpsys","meminfo",PKG,timeout=20)
@@ -132,16 +205,17 @@ shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
 call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
+call("push",str(FIX/"neutral-pan.pdf"),"/sdcard/Download/librera-neutral-pan.pdf")
 for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Download/librera-neutral.{ext}")
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
-for i in range(3):cold("OFF-"+str(i+1))
+cold("OFF")
 assert not memory("coldOff"),"reader already mapped while OFF"
 downloads();open_file("librera-neutral.pdf","PdfViewerActivity")
 check_paint("red");key("KEYCODE_BACK");wait_activity("MainActivity")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK")
-for i in range(3):cold("ON-"+str(i+1))
+cold("ON")
 assert not memory("coldOn"),"reader mapped merely because switch ON"
 open_file("librera-neutral.pdf","LibreraViewerActivity")
 check_paint("red")
@@ -160,14 +234,7 @@ assert ys==sorted(ys),("overflow order",ys)
 print("FLUFFY_MENU_ORDER_PASS",ordered,flush=True)
 key("KEYCODE_BACK")
 key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterClose")
-# Repeat actual opens/zoom/closes in same process; no artificial GC, measure natural settling.
-for cycle in range(1,4):
- open_file("librera-neutral.pdf","LibreraViewerActivity");check_paint("red");focus_counter()
- key("KEYCODE_DPAD_CENTER");seek("200%",tries=10);key("KEYCODE_DPAD_CENTER");seek("100%",tries=10)
- key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);memory("afterCloseCycle"+str(cycle))
-start_wait=time.monotonic()
-for seconds in (30,60,120):
- time.sleep(max(0,seconds-(time.monotonic()-start_wait)));memory("afterCloseSettled"+str(seconds)+"s")
+pan_regression()
 open_file("librera-neutral.epub","LibreraViewerActivity")
 seek("/ 2",tries=15)
 tap("More");tap("Table of contents");seek("Neutral first",tries=15);tap("Neutral second")

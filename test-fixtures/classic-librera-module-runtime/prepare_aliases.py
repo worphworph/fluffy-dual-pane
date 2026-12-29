@@ -5,7 +5,7 @@ for src,dst in [("neutral.fb2","neutral.fbd"),("neutral.fb2.zip","neutral.fbz"),
  shutil.copyfile(p/src,p/dst)
 (p/"neutral.xhtml").write_text('<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>NEUTRAL</title></head><body><h1>NEUTRAL XHTML</h1><p>Original fixture.</p></body></html>')
 versions=[]
-for source in (p/"sample-cp1252.mobi",p/"sample-ncx.mobi",p/"sample-unicode-uncompressed.mobi"):
+for source in sorted(p.glob("sample-*.mobi")):
  raw=source.read_bytes()
  assert raw[60:68]==b"BOOKMOBI",source.name
  off=struct.unpack_from(">I",raw,78)[0]

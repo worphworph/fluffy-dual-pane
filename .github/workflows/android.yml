@@ -39,8 +39,28 @@ jobs:
         with:
           cache-read-only: false
           cache-cleanup: on-success
+      - name: Build and verify pinned classic Librera ARM64 engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile librera-engine/build_native.py
+          git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraSource"
+          test "$(git -C "$RUNNER_TEMP/LibreraSource" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          if [ ! -x "$NDK/ndk-build" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;30.0.16248370"
+          fi
+          test -x "$NDK/ndk-build"
+          GP="${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          mkdir -p "$(dirname "$GP")"
+          printf '%s\n' "librera_ndk_dir=$NDK" "librera_fdroid_ndk_dir=$NDK" >> "$GP"
+          python3 librera-engine/build_native.py "$RUNNER_TEMP/LibreraSource" "$RUNNER_TEMP/librera-native"
+      - name: Run upstream regression tests before release assembly
+        run: ./gradlew --build-cache test -PtargetAbi=arm64-v8a -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/librera-native"
       - name: Compile a single optimized ARM64 APK
-        run: ./gradlew --build-cache :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
+        run: ./gradlew --build-cache :app:assembleRelease -PtargetAbi=arm64-v8a -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/librera-native"
       - name: Collect one unsigned APK
         shell: bash
         run: |
@@ -49,6 +69,17 @@ jobs:
           test "${#apks[@]}" -eq 1
           mkdir -p unsigned
           cp "${apks[0]}" unsigned/Fluffy-Dual-Pane-unsigned.apk
+          stat -c "UNSIGNED_APK_BYTES %s" unsigned/Fluffy-Dual-Pane-unsigned.apk
+          python3 - <<'PY'
+          import zipfile
+          p="unsigned/Fluffy-Dual-Pane-unsigned.apk"
+          names={"libmupdf.so","libarchive.so","libmobi.so","libdjvu.so","libtiff.so"}
+          with zipfile.ZipFile(p) as z:
+              matched=[x for x in z.infolist() if x.filename.startswith("lib/arm64-v8a/") and x.filename.rsplit("/",1)[-1] in names]
+              assert len(matched)==5
+              assert any(x.filename.startswith("assets/librera-upstream-licenses/") for x in z.infolist())
+              for x in matched:print("PACKAGED_LIB",x.filename,x.file_size,x.compress_size)
+          PY
           cd unsigned
           sha256sum Fluffy-Dual-Pane-unsigned.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
@@ -57,8 +88,6 @@ jobs:
           path: unsigned/
           if-no-files-found: error
           retention-days: 7
-      - name: Run upstream tests after saving the recoverable APK
-        run: ./gradlew --build-cache test -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
 
   sign:
     needs: build
