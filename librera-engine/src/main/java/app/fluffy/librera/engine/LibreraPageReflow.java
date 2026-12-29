@@ -14,6 +14,8 @@ import java.util.zip.*;
 public final class LibreraPageReflow {
     private LibreraPageReflow(){}
     private static final String BEGIN="<image-begin>", END="<image-end>";
+    private static final String LEDGER_BEGIN="<graphic-text-begin>", LEDGER_END="<graphic-text-end>";
+    private static final String BACKGROUND_BEGIN="<page-background>", BACKGROUND_END="</page-background>";
     private static final long LIMIT=32L*1024*1024;
     private static String comparable(String value){
         String s=Normalizer.normalize(value,Normalizer.Form.NFKC);
@@ -38,8 +40,16 @@ public final class LibreraPageReflow {
         if(!LibreraPdfReflow.hasText(original))return false;
         String html=LibreraPdfReflow.normalizePage(source.strictPageHtml(page));
         if(html.isEmpty()||html.length()>LIMIT)return false;
-        // Store image bytes exactly as returned by native, and compare extracted text
-        // with baseline native text before writing a reflow document.
+        String background=null;
+        if(html.startsWith(BACKGROUND_BEGIN)){
+            int end=html.indexOf(BACKGROUND_END);if(end<0)return false;
+            background=html.substring(BACKGROUND_BEGIN.length(),end);
+            if(!background.matches("[0-9a-fA-F]{6}"))return false;
+            html=html.substring(end+BACKGROUND_END.length());
+        }
+        if(html.contains(BACKGROUND_BEGIN)||html.contains(BACKGROUND_END))return false;
+        // Keep the exact rendered graphic PNG bytes. The native ledger contains
+        // the complete text of labels rasterized inside those graphic regions.
         List<byte[]> images=new ArrayList<>();
         List<String> imagePaths=new ArrayList<>(),mimes=new ArrayList<>();
         int off;long total=html.length();
@@ -59,7 +69,19 @@ public final class LibreraPageReflow {
             images.add(decoded);imagePaths.add(path);mimes.add(mime);
             html=html.substring(0,off)+LibreraPdfReflow.imageTag(path)+html.substring(end+END.length());
         }
+        // Compare ALL source text, including labels now rendered inside figures,
+        // in original block order. Drop the label ledger only AFTER exact comparison.
         if(!comparable(original).equals(comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString())))return false;
+        int ledgerStart;
+        while((ledgerStart=html.indexOf(LEDGER_BEGIN))>=0){
+            cancel.check();
+            int end=html.indexOf(LEDGER_END,ledgerStart+LEDGER_BEGIN.length());
+            if(end<0||images.isEmpty())return false;
+            String label=html.substring(ledgerStart+LEDGER_BEGIN.length(),end);
+            if(label.contains(LEDGER_BEGIN)||label.contains("<img"))return false;
+            html=html.substring(0,ledgerStart)+html.substring(end+LEDGER_END.length());
+        }
+        if(html.contains(LEDGER_END)||!LibreraPdfReflow.hasText(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString()))return false;
         cancel.check();
         try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(target),65536))){
             entry(zip,"mimetype","application/epub+zip".getBytes(StandardCharsets.US_ASCII),true);
@@ -70,7 +92,9 @@ public final class LibreraPageReflow {
                 entry(zip,"OEBPS/"+imagePaths.get(i),images.get(i),false);
                 manifest.append("<item id=\"im").append(i).append("\" href=\"").append(imagePaths.get(i)).append("\" media-type=\"").append(mimes.get(i)).append("\"/>");
             }
-            text(zip,"OEBPS/page.xhtml",LibreraPdfReflow.pageXhtml(html));
+            String xhtml=LibreraPdfReflow.pageXhtml(html);
+            if(background!=null)xhtml=xhtml.replace("<body>","<body style=\"background-color:#"+background+";\">");
+            text(zip,"OEBPS/page.xhtml",xhtml);
             text(zip,"OEBPS/content.opf","<?xml version=\"1.0\" encoding=\"UTF-8\"?><package version=\"2.0\" unique-identifier=\"uid\" xmlns=\"http://www.idpf.org/2007/opf\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"uid\">urn:uuid:"+UUID.randomUUID()+"</dc:identifier><dc:title>Page</dc:title><dc:language>und</dc:language></metadata><manifest>"+manifest+"</manifest><spine><itemref idref=\"p\"/></spine></package>");
             cancel.check();zip.finish();return true;
         }catch(OutOfMemoryError oom){target.delete();throw new IOException("Page wrap memory limit",oom);}
