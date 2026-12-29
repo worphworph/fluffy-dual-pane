@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -111,10 +114,13 @@ private class LibreraBookmarkStore(context:Context,id:String){
     }
     val first=remember{FocusRequester()}
     val close=remember{FocusRequester()}
+    val listState=rememberLazyListState()
     LaunchedEffect(rows){
         if(!rows.isNullOrEmpty()){
+            withTimeoutOrNull(1500L){snapshotFlow{listState.layoutInfo.visibleItemsInfo.any{it.index==0}}.first{it}}
             withFrameNanos { }
-            runCatching{first.requestFocus()}
+            val accepted=runCatching{first.requestFocus()}.getOrDefault(false)
+            if(!accepted){withFrameNanos { };runCatching{first.requestFocus()}}
         }
     }
     // Standard Info AlertDialog surface, title and close style. Actual source titles/targets
@@ -128,7 +134,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
                 rows==null->CircularProgressIndicator()
                 rows!!.isEmpty()->Text(stringResource(R.string.pdf_outline_empty),style=MaterialTheme.typography.bodyMedium)
                 else->LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max=360.dp),
+                    Modifier.fillMaxWidth().heightIn(max=360.dp),state=listState,
                     verticalArrangement=Arrangement.spacedBy(4.dp)
                 ){
                     itemsIndexed(rows!!,key={index,_->index}){i,row->

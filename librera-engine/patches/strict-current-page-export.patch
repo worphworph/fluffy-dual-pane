@@ -65,15 +65,15 @@ diff --git a/Builder/jni/libmupdf_librera_1_28_5.c b/Builder/jni/libmupdf_librer
 +        } else {
 +            buf = fz_new_buffer(ctx, 256);
 +            out = fz_new_output_with_buffer(ctx, buf);
-+    
++
 +            fz_print_stext_page_as_html_my(ctx, out, text, page->number);
 +            fz_close_output(ctx, out);
-+    
++
 +            // fz_drop_output(ctx, out);
 +            // out = NULL;
-+    
++
 +            len = fz_buffer_storage(ctx, buf, &data);
-+    
++
 +            // bArray = (*env)->NewByteArray(env, buf->len);
 +            bArray = (*env)->NewByteArray(env, len);
 +            if (bArray == NULL)
