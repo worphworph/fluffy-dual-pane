@@ -1,0 +1,2 @@
+package com.foobnix.android.utils;
+public final class LOG {public static void d(Object msg,Object... rest){} public static void e(Throwable e,Object... rest){android.util.Log.w("FormatSmoke","codec diagnostic "+e.getClass().getSimpleName());}}

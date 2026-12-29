@@ -1,0 +1,2 @@
+package org.ebookdroid.droids.djvu.codec;
+public final class DjvuDocument {public static native long open(long contextHandle,String fileName);public static native int getPageCount(long docHandle);public static native long getPage(long docHandle,int pageNumber);public static native void free(long docHandle);}

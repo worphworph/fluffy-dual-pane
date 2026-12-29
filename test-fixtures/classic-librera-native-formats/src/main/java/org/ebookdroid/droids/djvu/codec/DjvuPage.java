@@ -1,0 +1,2 @@
+package org.ebookdroid.droids.djvu.codec;
+public final class DjvuPage {public static native int getWidth(long pageHandle);public static native int getHeight(long pageHandle);public static native void free(long pageHandle);public static native boolean renderPage(long pageHandle,long contextHandle,int targetWidth,int targetHeight,float pageSliceX,float pageSliceY,float pageSliceWidth,float pageSliceHeight,int[] buffer,int renderMode);}
