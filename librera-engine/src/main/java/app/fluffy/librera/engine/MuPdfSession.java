@@ -83,7 +83,7 @@ public final class MuPdfSession implements AutoCloseable {
         }finally{MuPdfPage.free(document,page);}}
     }
     public List<Integer> findPages(String query) throws IOException {
-        if(query==null||query.isBlank())return Collections.emptyList();
+        if(query==null||query.trim().isEmpty())return Collections.emptyList();
         String needle=query.toLowerCase(Locale.ROOT); List<Integer> matches=new ArrayList<>();
         for(int i=0,n=pageCount();i<n;i++){
             if(Thread.currentThread().isInterrupted())break;
@@ -97,15 +97,15 @@ public final class MuPdfSession implements AutoCloseable {
     }
     public List<OutlineEntry> outline() throws IOException {
         synchronized(NATIVE_LOCK){valid();long root=MuPdfOutline.open(document);if(root<=0)return Collections.emptyList();
-            List<OutlineEntry> entries=new ArrayList<>();try{walkOutline(root,0,entries);return entries;}finally{MuPdfOutline.free(document);}}
+            List<OutlineEntry> entries=new ArrayList<>();try{walkOutline(root,0,entries,new java.util.HashSet<>());return entries;}finally{MuPdfOutline.free(document);}}
     }
-    private void walkOutline(long node,int depth,List<OutlineEntry> out) {
+    private void walkOutline(long node,int depth,List<OutlineEntry> out,java.util.Set<Long> visited) {
         if(depth>32)return;
-        for(long link=node;link>0&&out.size()<10000;link=MuPdfOutline.getNext(link)){
+        for(long link=node;link>0&&visited.size()<10000&&visited.add(link);link=MuPdfOutline.getNext(link)){
             byte[] title=MuPdfOutline.getTitleArray(document,link);String uri=MuPdfOutline.getLinkUri(link,document);
             int page=uri==null?-1:MuPdfLinks.getLinkPage(document,uri);
             if(title!=null&&page>=0&&page<pageCount)out.add(new OutlineEntry(new String(title,StandardCharsets.UTF_8),page,depth));
-            walkOutline(MuPdfOutline.getChild(link),depth+1,out);
+            walkOutline(MuPdfOutline.getChild(link),depth+1,out,visited);
         }
     }
     public String bookmarkText(int page) throws IOException {synchronized(NATIVE_LOCK){valid();return MuPdfDocument.getBookmarkTextInternal(document,page+1);}}
