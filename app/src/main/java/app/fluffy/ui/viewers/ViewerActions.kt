@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ fun ViewerActionBar(
     iconTint: Color = LocalContentColor.current,
     menuFocusRequester: FocusRequester? = null,
     extraMenuItems: (@Composable (() -> Unit) -> Unit)? = null,
+    onOverlayChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -62,6 +64,9 @@ fun ViewerActionBar(
     var showInfo by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    if (onOverlayChanged != null) LaunchedEffect(menuOpen, showInfo, showDeleteConfirm, error) {
+        onOverlayChanged(menuOpen || showInfo || showDeleteConfirm || error != null)
+    }
 
     val isApk = remember(displayName) { displayName.endsWith(".apk", ignoreCase = true) }
     val deleteFailedMessage = stringResource(R.string.delete_failed)

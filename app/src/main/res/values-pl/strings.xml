@@ -429,6 +429,10 @@
     <string name="shortcut_icon_sd">Karta SD</string>
     <string name="quick_change_background">Kolor tła</string>
     <string name="quick_reset_appearance">Przywróć wygląd</string>
+    <string name="setting_librera_oled">Tryb OLED czytnika Librera</string>
+    <string name="setting_librera_oled_desc">Tylko w Librera: czarne tło, przyciemnienie treści, ukrywanie paska po 5 sekundach, przesuwanie pikseli i czarny ekran po 5 minutach bezczynności.</string>
+    <string name="setting_librera_oled_brightness">Jasność treści OLED Librera (%)</string>
+    <string name="setting_librera_oled_brightness_desc">Działa tylko przy włączonym trybie OLED czytnika Librera.</string>
     <string name="setting_classic_librera">Klasyczna Librera</string>
     <string name="setting_classic_librera_desc">Używaj opcjonalnego silnika Librera do PDF, e-booków, komiksów i dokumentów biurowych. Edytor tekstu i pozostałe przeglądarki bez zmian.</string>
     <string name="librera_open_failed">Nie udało się otworzyć dokumentu w Librerze.</string>

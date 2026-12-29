@@ -259,6 +259,25 @@ data class AppSettings(
     val enableClassicLibrera: Boolean = false,
 
     @Setting(
+        titleKey = FluffySettingsKeys.SETTING_LIBRERA_OLED,
+        descriptionKey = FluffySettingsKeys.SETTING_LIBRERA_OLED_DESCRIPTION,
+        category = General::class,
+        type = Toggle::class,
+        key = "enable_librera_oled"
+    )
+    val enableLibreraOled: Boolean = false,
+
+    @Setting(
+        titleKey = FluffySettingsKeys.SETTING_LIBRERA_OLED_BRIGHTNESS,
+        descriptionKey = FluffySettingsKeys.SETTING_LIBRERA_OLED_BRIGHTNESS_DESCRIPTION,
+        category = General::class,
+        type = Slider::class,
+        min = 30f, max = 100f, step = 5f,
+        key = "librera_oled_brightness"
+    )
+    val libreraOledBrightness: Float = 80f,
+
+    @Setting(
         titleKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES,
         descriptionKey = FluffySettingsKeys.SETTING_WARN_SHELL_WRITES_DESCRIPTION,
         category = System::class,
