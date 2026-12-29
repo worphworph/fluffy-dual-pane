@@ -109,8 +109,6 @@ import app.fluffy.helper.launchTextEditor
 import app.fluffy.helper.openContent
 import app.fluffy.ui.viewers.ebook.EbookReader
 import app.fluffy.ui.viewers.integrated.IntegratedReader
-import app.fluffy.ui.viewers.integrated.DocumentReaderRouting
-import app.fluffy.ui.viewers.integrated.DocumentReaderRoute
 import app.fluffy.helper.shareWithFolders
 import app.fluffy.helper.toViewableUris
 import app.fluffy.io.FileSystemAccess
@@ -165,17 +163,6 @@ private data class QuickCrossBinding(
 )
 
 class MainActivity : AppCompatActivity() {
-    // Shared precedence for all normal file/CBZ/archive opening paths. PDF fallback
-    // stays in the original PdfViewerActivity, which selects its native/alternate engine.
-    private fun openPreferredDocumentReader(uri:Uri,name:String,s:AppSettings,source:Uri=uri):Boolean =
-        when(DocumentReaderRouting.choose(name,s.enableIntegratedReader,s.usePdfiumViewer,s.enableEbookReader,
-            s.preferBuiltInViewers,uri.scheme in setOf("file","content"))) {
-            DocumentReaderRoute.INTEGRATED_PDF,DocumentReaderRoute.INTEGRATED_BOOK ->
-                IntegratedReader.open(this,uri,name,source)
-            DocumentReaderRoute.LEGACY_EBOOK -> EbookReader.open(this,uri,name,source)
-            else -> false
-        }
-
 
     // Picker mode (GET_CONTENT / OPEN_DOCUMENT / OPEN_DOCUMENT_TREE / CREATE_DOCUMENT)
     private var isPickerMode = false
@@ -463,7 +450,8 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     } else action.uri
                                     runCatching {
-                                        if (openPreferredDocumentReader(uri,display,s,action.uri)) return@runCatching
+                                        if (s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, uri, display, action.uri)) return@runCatching
+                                        if (s.enableEbookReader && EbookReader.open(this@MainActivity, uri, display, action.uri)) return@runCatching
                                         openContent(
                                             src = uri,
                                             displayName = display,
@@ -480,7 +468,8 @@ class MainActivity : AppCompatActivity() {
 
                         is PendingAction.OpenArchive -> {
                             val display = io.queryDisplayName(action.uri)
-                            if (!openPreferredDocumentReader(action.uri,display,s)) {
+                            val integratedOpened = s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, action.uri, display)
+                            if (!integratedOpened && (!s.enableEbookReader || !EbookReader.open(this@MainActivity, action.uri, display))) {
                                 backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
                             }
                             paneVM.clearPendingAction()
@@ -675,7 +664,8 @@ class MainActivity : AppCompatActivity() {
                                         onOpenArchive = { arch ->
                                             lifecycleScope.launch {
                                                 val display = io.queryDisplayName(arch)
-                                                if (!openPreferredDocumentReader(arch,display,s)) {
+                                                val integratedOpened = s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, arch, display)
+                                                if (!integratedOpened && (!s.enableEbookReader || !EbookReader.open(this@MainActivity, arch, display))) {
                                                     backStack.add(ScreenKey.Archive(uri = arch.toString()))
                                                 }
                                             }
@@ -856,7 +846,8 @@ class MainActivity : AppCompatActivity() {
                                         onOpenContent = { uri, name ->
                                             lifecycleScope.launch {
                                                 val display = name.ifBlank { uri.lastPathSegment ?: "file" }
-                                                if (openPreferredDocumentReader(uri,display,s)) return@launch
+                                                if (s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, uri, display)) return@launch
+                                                if (s.enableEbookReader && EbookReader.open(this@MainActivity, uri, display)) return@launch
                                                 openContent(
                                                     src = uri,
                                                     displayName = name.ifBlank {

@@ -43,7 +43,7 @@ import org.readium.r2.streamer.parser.DefaultPublicationParser
 /** The optional ebook feature has no application-wide Readium singleton. */
 object EbookReader {
     fun supports(name: String): Boolean =
-        app.fluffy.ui.viewers.integrated.DocumentReaderRouting.supportsReadium(name)
+        name.substringAfterLast('.').lowercase() in setOf("epub", "cbz")
 
     fun open(context: Context, uri: Uri, name: String, source: Uri = uri): Boolean {
         if (!supports(name) || uri.scheme !in setOf("file", "content")) return false
