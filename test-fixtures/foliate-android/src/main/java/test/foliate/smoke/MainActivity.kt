@@ -142,15 +142,23 @@ class MainActivity : ComponentActivity() {
                 if(request.isForMainFrame){Log.e(TAG,"main-frame error="+e.errorCode);failed=true}
             }
         }
+        addOnLayoutChangeListener{v,l,t,r,b,ol,ot,or,ob->
+            if(started && (r-l!=or-ol || b-t!=ob-ot) && v.width>0 && v.height>0)
+                updateViewport(this)
+        }
         loadUrl(ENTRY)
         this@MainActivity.handler.post(poll)
+    }
+    private fun updateViewport(view:WebView){
+        if(view.width>0 && view.height>0)
+            view.evaluateJavascript("if(window.fluffyReader)window.fluffyReader.setViewport(${view.width},${view.height})",null)
     }
     private fun start(view:WebView,attempt:Int=0){
         if(started||failed||web!==view)return
         view.evaluateJavascript("typeof window.fluffyReader === 'object'"){available->
-            if(available=="true"){
+            if(available=="true" && view.width>0 && view.height>0){
                 started=true;Log.i(TAG,"engine_ready")
-                view.evaluateJavascript("window.fluffyReader.open('neutral.epub',${book.size},'application/octet-stream','',1,false)",null)
+                view.evaluateJavascript("window.fluffyReader.setViewport(${view.width},${view.height});window.fluffyReader.open('neutral.epub',${book.size},'application/octet-stream','',1,false)",null)
             }else if(attempt<60)handler.postDelayed({start(view,attempt+1)},150)
             else{failed=true;Log.e(TAG,"module unavailable")}
         }
