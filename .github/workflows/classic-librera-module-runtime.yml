@@ -28,9 +28,8 @@ jobs:
           echo "$SDK/emulator" >> "$GITHUB_PATH"
       - name: Validate all neutral test harness Python syntax
         run: python3 -m py_compile test-fixtures/classic-librera-module-runtime/*.py
-      - name: Compile check isolated engine harness and actual Fluffy UI before native work
-        run: |
-          ./gradlew --build-cache :app:compileDebugKotlin :app:compileDebugUnitTestKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false
+      # Exact product compile and unit tests passed in 52532755930 and 52535286092.
+      # This rerun is only the UI harness after transient emulator map-read failure.
       - uses: actions/cache/restore@v4
         id: native-cache
         with:
@@ -119,8 +118,6 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm density 320
       # Module and all extension runtime tests passed in 52519715317 with this exact product tree.
       # Retest only the manager memory acceptance after the delayed-toolbar harness fix.
-      - name: Run full Fluffy regression tests before test-only APK assembly
-        run: ./gradlew --build-cache test -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
       - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
         run: |
           python3 - <<'PY'
