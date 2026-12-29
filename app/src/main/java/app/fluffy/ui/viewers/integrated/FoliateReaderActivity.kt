@@ -508,16 +508,23 @@ class FoliateReaderActivity : ComponentActivity(), KoinComponent {
             documentId = identity, currentPosition = ReaderPosition(ReaderPositionKind.FOLIATE_CFI, state.cfi),
             currentTitle = state.label, onOpen = { go(it.value); webView?.requestFocus() },
             onDismiss = { bookmarkOpen = false; webView?.requestFocus() })
-        if (outlineOpen) AlertDialog(
-            onDismissRequest = { outlineOpen = false; webView?.requestFocus() },
-            title = { Text(stringResource(R.string.ebook_contents)) },
-            text = { LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(state.toc) { item -> TextButton(onClick = {
-                    go(item.target); outlineOpen = false; webView?.requestFocus()
-                }) { Text(item.title, modifier = Modifier.padding(start = (item.depth.coerceAtMost(5) * 12).dp)) } }
-            } },
-            confirmButton = { TextButton(onClick = { outlineOpen = false; webView?.requestFocus() }) { Text(stringResource(R.string.close)) } }
-        )
+        if (outlineOpen) {
+            // The document can publish relocation/progress events while this dialog is open.
+            // Keep the TOC immutable for its lifetime so focus never rebuilds the list.
+            val targets = remember { state.toc.toList() }
+            val rows = remember(targets) { targets.map { FoliateOutlineItem(it.title, it.depth) } }
+            FoliateOutlineDialog(
+                title = stringResource(R.string.ebook_contents),
+                closeLabel = stringResource(R.string.close),
+                entries = rows,
+                onChoose = { index ->
+                    targets.getOrNull(index)?.let { go(it.target) }
+                    outlineOpen = false
+                    webView?.requestFocus()
+                },
+                onDismiss = { outlineOpen = false; webView?.requestFocus() }
+            )
+        }
         if (searchOpen) {
             var query by remember { mutableStateOf("") }
             fun closeSearch() { runJs("cancelSearch()"); searchOpen = false; webView?.requestFocus() }
