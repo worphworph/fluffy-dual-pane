@@ -42,9 +42,6 @@
 -keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**
 
-# PDFium JNI classes (upstream keep rule).
--keep class com.shockwave.** { *; }
-
 # Keep the file browser and task Compose restart groups separate. A Dual14 release
 # merged FileBrowserScreen into TasksScreenKt and crashed in recomposition with
 # Koin Scope cast to Function0. Preserve these two owners and their compiled

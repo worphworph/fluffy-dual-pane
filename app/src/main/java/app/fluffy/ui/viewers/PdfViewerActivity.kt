@@ -142,11 +142,7 @@ class PdfViewerActivity : ComponentActivity(), KoinComponent {
                 val onColorModeChange: (PdfColorMode) -> Unit = { mode ->
                     coroutineScope.launch { settings.updateSettings { it.copy(pdfColorMode = mode) } }
                 }
-                if (s.usePdfiumViewer) {
-                    PdfiumViewer(inputUri, s, onColorModeChange, onClose = { finish() })
-                } else {
-                    FullscreenPdfViewer(inputUri, s, onColorModeChange, onClose = { finish() })
-                }
+                FullscreenPdfViewer(inputUri, s, onColorModeChange, onClose = { finish() })
             }
         }
     }

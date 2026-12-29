@@ -13,13 +13,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url = uri("https://maven.infomaniak.app/releases")
-            content {
-                includeGroup("com.infomaniak.pdfview")
-                includeGroup("com.infomaniak.pdfiumandroid")
-            }
-        }
     }
 }
 rootProject.name = "Fluffy"

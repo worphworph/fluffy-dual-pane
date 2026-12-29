@@ -107,8 +107,6 @@ import app.fluffy.helper.detectTarget
 import app.fluffy.helper.launchImageViewer
 import app.fluffy.helper.launchTextEditor
 import app.fluffy.helper.openContent
-import app.fluffy.ui.viewers.ebook.EbookReader
-import app.fluffy.ui.viewers.integrated.IntegratedReader
 import app.fluffy.helper.shareWithFolders
 import app.fluffy.helper.toViewableUris
 import app.fluffy.io.FileSystemAccess
@@ -423,9 +421,7 @@ class MainActivity : AppCompatActivity() {
                     when (val action = paneState.pendingAction) {
                         is PendingAction.OpenFile -> {
                             val name = action.uri.lastPathSegment?.lowercase() ?: ""
-                            if (FileSystemAccess.isArchiveFile(name) &&
-                                !(s.enableIntegratedReader && IntegratedReader.supports(name)) &&
-                                !(s.enableEbookReader && EbookReader.supports(name))) {
+                            if (FileSystemAccess.isArchiveFile(name)) {
                                 backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
                                 paneVM.clearPendingAction()
                             } else {
@@ -450,8 +446,6 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     } else action.uri
                                     runCatching {
-                                        if (s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, uri, display, action.uri)) return@runCatching
-                                        if (s.enableEbookReader && EbookReader.open(this@MainActivity, uri, display, action.uri)) return@runCatching
                                         openContent(
                                             src = uri,
                                             displayName = display,
@@ -467,11 +461,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         is PendingAction.OpenArchive -> {
-                            val display = io.queryDisplayName(action.uri)
-                            val integratedOpened = s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, action.uri, display)
-                            if (!integratedOpened && (!s.enableEbookReader || !EbookReader.open(this@MainActivity, action.uri, display))) {
-                                backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
-                            }
+                            backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
                             paneVM.clearPendingAction()
                         }
 
@@ -662,13 +652,7 @@ class MainActivity : AppCompatActivity() {
                                         },
 
                                         onOpenArchive = { arch ->
-                                            lifecycleScope.launch {
-                                                val display = io.queryDisplayName(arch)
-                                                val integratedOpened = s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, arch, display)
-                                                if (!integratedOpened && (!s.enableEbookReader || !EbookReader.open(this@MainActivity, arch, display))) {
-                                                    backStack.add(ScreenKey.Archive(uri = arch.toString()))
-                                                }
-                                            }
+                                            backStack.add(ScreenKey.Archive(uri = arch.toString()))
                                         },
 
                                         onOpenRecursiveSearch = { dirUri ->
@@ -845,9 +829,6 @@ class MainActivity : AppCompatActivity() {
                                         }) else null,
                                         onOpenContent = { uri, name ->
                                             lifecycleScope.launch {
-                                                val display = name.ifBlank { uri.lastPathSegment ?: "file" }
-                                                if (s.enableIntegratedReader && IntegratedReader.open(this@MainActivity, uri, display)) return@launch
-                                                if (s.enableEbookReader && EbookReader.open(this@MainActivity, uri, display)) return@launch
                                                 openContent(
                                                     src = uri,
                                                     displayName = name.ifBlank {
