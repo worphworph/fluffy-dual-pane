@@ -27,8 +27,8 @@ android {
         applicationId = "com.worphworph.fluffy.dualpane"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1069
-        versionName = "4.7.4-dual19"
+        versionCode = 1070
+        versionName = "4.7.4-dual20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

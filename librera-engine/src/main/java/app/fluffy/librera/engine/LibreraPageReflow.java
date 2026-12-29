@@ -36,7 +36,7 @@ public final class LibreraPageReflow {
         cancel.check();
         String original=source.text(page);
         if(!LibreraPdfReflow.hasText(original))return false;
-        String html=LibreraPdfReflow.normalize(source.strictPageHtml(page));
+        String html=LibreraPdfReflow.normalizePage(source.strictPageHtml(page));
         if(html.isEmpty()||html.length()>LIMIT)return false;
         // Store image bytes exactly as returned by native, and compare extracted text
         // with baseline native text before writing a reflow document.
@@ -57,7 +57,7 @@ public final class LibreraPageReflow {
             total+=decoded.length;if(decoded.length==0||total>LIMIT)return false;
             String path="image-"+images.size()+extension;
             images.add(decoded);imagePaths.add(path);mimes.add(mime);
-            html=html.substring(0,off)+"<img src=\""+path+"\" alt=\"\"/>"+html.substring(end+END.length());
+            html=html.substring(0,off)+LibreraPdfReflow.imageTag(path)+html.substring(end+END.length());
         }
         if(!comparable(original).equals(comparable(Html.fromHtml(html,Html.FROM_HTML_MODE_LEGACY).toString())))return false;
         cancel.check();
@@ -70,7 +70,7 @@ public final class LibreraPageReflow {
                 entry(zip,"OEBPS/"+imagePaths.get(i),images.get(i),false);
                 manifest.append("<item id=\"im").append(i).append("\" href=\"").append(imagePaths.get(i)).append("\" media-type=\"").append(mimes.get(i)).append("\"/>");
             }
-            text(zip,"OEBPS/page.xhtml","<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title></title><style>img {max-width:100%; height:auto;}</style></head><body>"+html+"</body></html>");
+            text(zip,"OEBPS/page.xhtml",LibreraPdfReflow.pageXhtml(html));
             text(zip,"OEBPS/content.opf","<?xml version=\"1.0\" encoding=\"UTF-8\"?><package version=\"2.0\" unique-identifier=\"uid\" xmlns=\"http://www.idpf.org/2007/opf\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"uid\">urn:uuid:"+UUID.randomUUID()+"</dc:identifier><dc:title>Page</dc:title><dc:language>und</dc:language></metadata><manifest>"+manifest+"</manifest><spine><itemref idref=\"p\"/></spine></package>");
             cancel.check();zip.finish();return true;
         }catch(OutOfMemoryError oom){target.delete();throw new IOException("Page wrap memory limit",oom);}

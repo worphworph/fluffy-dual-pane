@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.fluffy.R
@@ -62,6 +64,42 @@ import java.security.MessageDigest
             }else LibreraInfoValue(label,Modifier.weight(1f))
         }
     }
+}
+
+/** Compact contents row: source title and plain page number on one horizontal row.
+ * Titles keep their actual hierarchy, not a new artificial grouping. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun LibreraContentsRow(title:String,page:Int,depth:Int,modifier:Modifier=Modifier,onClick:()->Unit){
+    var focused by remember{mutableStateOf(false)}
+    val colors=MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp){Surface(
+        onClick=onClick,shape=RoundedCornerShape(6.dp),
+        color=if(focused)colors.primaryContainer.copy(alpha=.55f) else Color.Transparent,
+        border=BorderStroke(if(focused)2.dp else 1.dp,if(focused)colors.primary else colors.outlineVariant.copy(alpha=.35f)),
+        modifier=modifier.fillMaxWidth().heightIn(min=30.dp).onFocusChanged{focused=it.isFocused}
+    ){
+        Row(Modifier.padding(start=6.dp+(depth.coerceIn(0,8)*12).dp,top=3.dp,bottom=3.dp,end=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            Text(title,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+                color=colors.onSurface,softWrap=true)
+            Text(page.toString(),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+        }
+    }}
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun LibreraModeChoice(text:String,active:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
+    var focused by remember{mutableStateOf(false)}
+    val colors=MaterialTheme.colorScheme
+    Surface(
+        onClick=onClick,shape=RoundedCornerShape(6.dp),
+        color=if(active||focused)colors.primaryContainer.copy(alpha=if(active).85f else .45f) else Color.Transparent,
+        border=BorderStroke(if(focused)2.dp else 1.dp,if(focused||active)colors.primary else colors.outlineVariant.copy(alpha=.35f)),
+        modifier=modifier.fillMaxWidth().heightIn(min=34.dp).semantics{selected=active}.onFocusChanged{focused=it.isFocused}
+    ){
+        Text(text,modifier=Modifier.padding(horizontal=8.dp,vertical=5.dp),
+            style=MaterialTheme.typography.bodyMedium,color=colors.onSurface)
+    }}
 }
 
 internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_SETTINGS,REFLOW }
@@ -126,6 +164,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
     // retained; only visual whitespace is trimmed and depth is indented.
     AlertDialog(
         onDismissRequest=onDismiss,
+        modifier=Modifier.widthIn(max=360.dp),
         title={Text(stringResource(R.string.pdf_outline))},
         confirmButton={TextButton(onClick=onDismiss,modifier=Modifier.focusRequester(close)){Text(stringResource(R.string.close))}},
         text={
@@ -134,13 +173,13 @@ private class LibreraBookmarkStore(context:Context,id:String){
                 rows!!.isEmpty()->Text(stringResource(R.string.pdf_outline_empty),style=MaterialTheme.typography.bodyMedium)
                 else->LazyColumn(
                     Modifier.fillMaxWidth().heightIn(max=360.dp),state=listState,
-                    verticalArrangement=Arrangement.spacedBy(4.dp)
+                    verticalArrangement=Arrangement.spacedBy(2.dp)
                 ){
                     itemsIndexed(rows!!,key={index,_->index}){i,row->
                         val modifier=(if(i==0)Modifier.focusRequester(first) else Modifier)
                             .then(if(i==rows!!.lastIndex)Modifier.focusProperties{down=close} else Modifier)
-                        LibreraInfoChoice(
-                            label=row.title.trim(),value=stringResource(R.string.reader_bookmark_page,row.page+1),
+                        LibreraContentsRow(
+                            title=row.title.trim(),page=row.page+1,
                             depth=row.depth,modifier=modifier
                         ){onDismiss();onPage(row.page)}
                     }
@@ -163,30 +202,30 @@ private class LibreraBookmarkStore(context:Context,id:String){
 }
 
 @Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
-    var selected by remember{mutableStateOf(mode)}
     var size by remember{mutableIntStateOf(fontSize)}
-    val first=remember{FocusRequester()}
-    LaunchedEffect(Unit){runCatching{first.requestFocus()}}
-    AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.librera_text_reflow))},text={
-        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-            val options=listOf(LibreraReflowMode.OFF to R.string.librera_reflow_mode_off,
-                LibreraReflowMode.BOOK to R.string.librera_reflow_mode_book,LibreraReflowMode.PAGE to R.string.librera_reflow_mode_page)
-            options.forEachIndexed{index,(choice,label)->
-                LibreraInfoChoice(stringResource(label),value=if(selected==choice)"✓" else "",
-                    modifier=if(index==0)Modifier.focusRequester(first) else Modifier){selected=choice}
-            }
-            if(selected!=LibreraReflowMode.OFF){
+    val current=remember{FocusRequester()}
+    LaunchedEffect(Unit){runCatching{current.requestFocus()}}
+    AlertDialog(
+        modifier=Modifier.widthIn(max=320.dp),onDismissRequest=onDismiss,
+        title={Text(stringResource(R.string.librera_text_reflow))},
+        text={
+            Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+                val options=listOf(LibreraReflowMode.OFF to R.string.librera_reflow_mode_off,
+                    LibreraReflowMode.BOOK to R.string.librera_reflow_mode_book,LibreraReflowMode.PAGE to R.string.librera_reflow_mode_page)
+                options.forEach{(choice,label)->
+                    LibreraModeChoice(stringResource(label),active=mode==choice,
+                        modifier=if(mode==choice)Modifier.focusRequester(current) else Modifier){onApply(choice,size)}
+                }
+                Spacer(Modifier.height(4.dp))
                 LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     OutlinedButton(enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
-                    LibreraInfoValue(size.toString())
                     OutlinedButton(enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
                 }
-                LibreraInfoValue(stringResource(if(selected==LibreraReflowMode.PAGE)R.string.librera_page_wrap_description else R.string.librera_reflow_description))
             }
-        }
-    },confirmButton={TextButton(onClick={onApply(selected,size)}){Text(stringResource(R.string.apply))}},
-    dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
+        },
+        confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}}
+    )
 }
 
 @Composable internal fun LibreraOledSettingsDialog(brightness:Float,shift:Float,onDismiss:()->Unit,onApply:(Float,Float)->Unit){

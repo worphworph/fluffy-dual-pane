@@ -2,6 +2,7 @@ package app.fluffy.ui.viewers
 
 import android.content.Context
 import android.widget.Scroller
+import android.view.animation.Interpolator
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.CoroutineScope
@@ -46,13 +47,33 @@ internal object LibreraPanTarget {
     }
 }
 
+/** Short acceleration into a held path; the terminal velocity equals the existing
+ * linear speed. The tap easing and displacement remain unchanged. */
+internal data class LibreraHoldCurve(val durationMs:Int,val rampFraction:Float) {
+    fun progress(fraction:Float):Float {
+        val t=fraction.coerceIn(0f,1f)
+        val ramp=rampFraction
+        val distance=if(t<ramp) t*t/(2f*ramp) else t-ramp/2f
+        return (distance/(1f-ramp/2f)).coerceIn(0f,1f)
+    }
+    companion object {
+        fun create(distance:Int,step:Int,stepMs:Int=120):LibreraHoldCurve {
+            val linearMs=distance.toDouble()*stepMs/step.coerceAtLeast(1)
+            val rampMs=minOf(90.0,2.0*linearMs).coerceAtLeast(0.001)
+            val duration=(linearMs+rampMs/2.0).roundToInt().coerceAtLeast(1)
+            return LibreraHoldCurve(duration,(rampMs/duration).toFloat().coerceIn(.0001f,1f))
+        }
+    }
+}
+
 /** Remote-panning adapter for the same Android Scroller used by classic Librera
  * PdfSurfaceView.startPageScroll/continueScroll. One active Scroller and frame loop,
  * no competing animation jobs; the caller owns sharp buffered tile rendering.
  */
 internal class LibreraPanMotion(context: Context, private val scope: CoroutineScope) {
     private val tapScroller = Scroller(context, android.view.animation.AccelerateDecelerateInterpolator())
-    private val holdScroller = Scroller(context, android.view.animation.LinearInterpolator())
+    private var holdCurve=LibreraHoldCurve(1,1f)
+    private val holdScroller = Scroller(context, Interpolator { t -> holdCurve.progress(t) })
     private var pending: LibreraPanPoint? = null
     private var frameJob: Job? = null
     private var pressed: LibreraPanPoint? = null
@@ -70,8 +91,8 @@ internal class LibreraPanMotion(context: Context, private val scope: CoroutineSc
         val distance=maxOf(abs(target.x-from.x),abs(target.y-from.y))
         if(distance==0)return false
         val step=maxOf(abs(direction.x),abs(direction.y)).coerceAtLeast(1)
-        val duration=(distance.toLong()*stepDurationMs/step).coerceIn(1L,Int.MAX_VALUE.toLong()).toInt()
-        holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,duration)
+        holdCurve=LibreraHoldCurve.create(distance,step,stepDurationMs)
+        holdScroller.startScroll(from.x,from.y,target.x-from.x,target.y-from.y,holdCurve.durationMs)
         holdActive=true
         pending=null
         return true

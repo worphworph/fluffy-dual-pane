@@ -18,7 +18,8 @@ def pdf(name,with_text):
  content="q 90 0 0 90 45 650 cm /Im1 Do Q\n"
  if with_text:
   content+="BT /F1 13 Tf 45 635 Td "
-  for i in range(35):
+  content+="(NEUTRAL SOURCE-LINE-) Tj 0 -15 Td (CONTINUES WITH A REAL HYPHEN.) Tj 0 -15 Td "
+  for i in range(33):
    content+=f"(NEUTRAL REFLOW LINE {i:02d} Calm reading uses a comfortable width.) Tj 0 -15 Td "
   content+="ET"
  obj(stream(content.encode()))

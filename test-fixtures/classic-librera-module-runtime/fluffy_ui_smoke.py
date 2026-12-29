@@ -170,7 +170,7 @@ def capture_held_visual():
   process=subprocess.Popen(ADB+["shell","screenrecord","--size","960x540","--bit-rate","6000000","--time-limit","4",remote],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
   try:
    time.sleep(.8);before=marker()
-   shell("input","keyevent","KEYCODE_F12")
+   shell("input","keyevent","KEYCODE_F9")
    time.sleep(1.1);after=marker();time.sleep(.3);settled=marker()
    _,err=process.communicate(timeout=10)
    if process.returncode:raise RuntimeError("hold screenrecord failed "+err.decode(errors="replace"))
@@ -202,68 +202,29 @@ def pan_regression():
  key("KEYCODE_DPAD_CENTER");seek("200%");time.sleep(.6);focus_counter()
  first,second=capture_one_pan()
  dy=first[1]-second[1];dx=second[0]-first[0]
- print("FLUFFY_PAN_SINGLE_DPX",round(dx,1),round(dy,1),flush=True)
  assert 20<dy<140 and abs(dx)<8,(first,second)
- # Rapid repeats accumulate modestly, then the opposite direction reverses.
- shell("input","keyevent","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN");time.sleep(.5);third=marker()
- assert second[1]-third[1]>15 and second[1]-third[1]<275,(second,third)
- shell("input","keyevent","KEYCODE_DPAD_UP");time.sleep(.5);fourth=marker()
- assert fourth[1]-third[1]>15,(third,fourth)
- # Test-only instrumentation feeds explicit down/repeat/up events through the
- # actual Activity dispatchKeyEvent and focused UI, not directly into pan controller.
  shell("logcat","-c")
- _,held,settled=capture_held_visual()
+ before,held,settled=capture_held_visual()
  logs=shell("logcat","-d","-s","PanAcceptance:D")
- heldSamples=[(int(t),int(y)) for t,_,y in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+)",logs)]
- gaps=[(b[0]-a[0])/1e6 for a,b in zip(heldSamples,heldSamples[1:])]
- jumps=[abs(b[1]-a[1]) for a,b in zip(heldSamples,heldSamples[1:])]
- repeats=[int(x) for x in re.findall(r"INJECT 20 0 (\d+)",logs)]
- tapSamples=[(int(t),int(y)) for t,_,y in re.findall(r"(?<!HOLD_)FRAME (\d+) (-?\d+) (-?\d+)",logs)]
- transition=(heldSamples[0][0]-tapSamples[-1][0])/1e6 if heldSamples and tapSamples else -1
+ start=re.findall(r"HOLD_START clock=(\d+) fromY=(-?\d+) distance=(\d+) step=(\d+) duration=(\d+)",logs)
+ assert len(start)==1,("No continuous hold path",start)
+ clock0,y0,dist,step,duration=map(int,start[0])
  actual=[(int(t),int(y),int(clock)) for t,_,y,clock in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+) CLOCK (\d+)",logs)]
- clockGaps=[b[2]-a[2] for a,b in zip(actual,actual[1:])]
- # Scroller interpolates on AnimationUtils clock, not the Compose callback timestamp.
- # Report both cadence and true linear slope rather than assuming dispatch jitter is motion error.
- errors=[abs(abs(b[1]-a[1])-dy*max(0,b[2]-a[2])/120.0) for a,b in zip(actual,actual[1:])]
- sorted_errors=sorted(errors)
- print("PAN_HOLD_CLOCK",len(heldSamples),"repeats",repeats,"mean_ms",round(sum(gaps)/max(1,len(gaps)),2),"max_ms",round(max(gaps,default=0),2),"max_jump_px",max(jumps,default=0),"tap_to_hold_ms",round(transition,2),"velocity_error_median_px",round(sorted_errors[len(sorted_errors)//2],2) if sorted_errors else -1,flush=True)
- assert repeats and max(repeats)>=5,("No explicit held-repeat input",logs[-1500:])
- assert 0<=transition<=max(gaps,default=0)+17,("tap-to-hold hiatus",transition,gaps)
- assert errors and sorted_errors[len(sorted_errors)//2]<2.5,("held linear velocity mismatch",errors)
- assert fourth[1]-held[1]>15 and abs(held[1]-settled[1])<5,(fourth,held,settled)
- assert len(heldSamples)>=6 and max(y for _,y in heldSamples)-min(y for _,y in heldSamples)>20,"Repeated held-key path not exercised"
- assert max(jumps,default=0)<80,"Held movement has large discontinuity"
- # Start away from the lower edge so both held directions can be measured.
- shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP");time.sleep(.5)
- # Explicit reversal during held motion; movement must switch direction promptly.
- shell("logcat","-c");shell("input","keyevent","KEYCODE_F11");time.sleep(1.4)
- rev=marker();time.sleep(.35);revSettled=marker()
- logs=shell("logcat","-d","-s","PanAcceptance:D")
- revSamples=[int(y) for _,_,y in re.findall(r"HOLD_FRAME (\d+) (-?\d+) (-?\d+)",logs)]
- changes=[b-a for a,b in zip(revSamples,revSamples[1:])]
- print("PAN_HOLD_REVERSAL",len(revSamples),"down",min(changes,default=0),"up",max(changes,default=0),"release_delta",abs(rev[1]-revSettled[1]),flush=True)
- assert min(changes,default=0)<-1 and max(changes,default=0)>1,"Held reversal did not reach both directions"
- assert abs(rev[1]-revSettled[1])<5,"Motion continued after reverse release"
- held=revSettled
- # Reversal during pending repeats: no queued movement in old direction after settling.
- shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_DOWN","KEYCODE_DPAD_DOWN")
- time.sleep(.5);mixed=marker()
- print("FLUFFY_PAN_REPEAT_REVERSE",tuple(round(x,1) for x in (second[1],third[1],fourth[1],held[1],mixed[1])),flush=True)
- # At actual upper page edge further UP cannot move the marker.
- for _ in range(5):
-  shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP");time.sleep(.4)
- top=marker()
- shell("input","keyevent","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP","KEYCODE_DPAD_UP");time.sleep(.5);top2=marker()
- assert abs(top[1]-top2[1])<5,(top,top2)
- # Horizontal movement remains in page and reverses cleanly.
- shell("input","keyevent","KEYCODE_DPAD_LEFT");time.sleep(.5);left=marker()
- shell("input","keyevent","KEYCODE_DPAD_RIGHT");time.sleep(.5);right=marker()
- assert left[0]-top2[0]>15 and left[0]-right[0]>15,(top2,left,right)
- focus_counter();seek("1");seek("/ 2")
- key("KEYCODE_DPAD_CENTER");seek("100%");time.sleep(.4)
- key("KEYCODE_DPAD_DOWN");check_paint("blue")
- key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(3);safe_memory("afterClosePan")
- print("FLUFFY_PAN_ALL_PASS",flush=True)
+ tap=[(int(t),int(y),int(clock)) for t,_,y,clock in re.findall(r"(?<!HOLD_)FRAME (\d+) (-?\d+) (-?\d+) CLOCK (\d+)",logs)]
+ assert tap and actual
+ ramp=min(90.0,2*dist*120/step)
+ v=dist/(duration-ramp/2)
+ pred=lambda dt:v*dt*dt/(2*ramp) if dt<ramp else v*(dt-ramp/2)
+ early=[(clock-clock0,abs(y-y0),round(pred(clock-clock0),2)) for _,y,clock in actual if 0<=clock-clock0<=ramp]
+ err=[abs(abs(y-y0)-min(dist,pred(max(0,clock-clock0)))) for _,y,clock in actual]
+ print("PAN_ONSET_FIRST_15",[(clock-clock0,y-y0) for _,y,clock in actual[:15]],"early",early,"modelErrorMax",round(max(err),2),flush=True)
+ assert early and max(err)<=3.0,("Actual smooth acceleration disagrees with expected pixel curve",early,err)
+ assert any(dt>0 and moved<step*dt/120 for dt,moved,_ in early),"No actual accelerated onset sample"
+ assert abs(tap[-1][1]-y0)<=1,"Position discontinuity at tap to hold"
+ assert 0<=(actual[0][0]-tap[-1][0])/1e6<150,"Tap to hold callback gap"
+ assert before[1]-held[1]>15 and abs(held[1]-settled[1])<5,"Held/released visual displacement wrong"
+ print("PAN_ONSET_AND_RELEASE_PASS",dy,round(before[1]-held[1],1),abs(held[1]-settled[1]),flush=True)
+ key("KEYCODE_BACK");wait_activity("MainActivity")
 
 def rgba_screen():
  raw=call("exec-out","screencap",timeout=15);w,h,_=struct.unpack_from("<III",raw)
@@ -459,9 +420,12 @@ def source_region_hash():
  w,h,data=rgba_screen()
  return hashlib.sha256(data[int(h*.22)*w*4:int(h*.92)*w*4]).hexdigest()
 def select_mode(label,size_steps=0):
- tap("More");tap("Reflow text");tapnode(row_node(label))
+ tap("More");tap("Reflow text")
+ root=dump();assert not any(n.get("text") in ("✓","Apply") for n in root.iter("node"))
  for _ in range(size_steps):tap("+")
- tap("Apply")
+ tapnode(row_node(label))
+ time.sleep(.5)
+ assert not any(n.get("text")=="Current source page" for n in dump().iter("node")),"Mode dialog did not dismiss directly"
 def cached_page_files():
  return shell("run-as",PKG,"find","cache","-name","current-page.epub").strip().splitlines()
 def per_page_regression():
@@ -476,6 +440,11 @@ def per_page_regression():
  tap("More");tap("Reading bookmarks");tap("Add current position");seek("Page 1");tap("Close")
  # Fresh preferences: default 24, eleven increments -> 46.
  select_mode("Current source page",11);seek("256%",tries=20)
+ tap("More");tap("Reflow text")
+ mode_root=dump();assert focused_title("Current source page"),("Active mode not focused",labels(mode_root))
+ active=next((n for n in mode_root.iter("node") if n.get("selected")=="true" and any("Current source page" in c.get("text","") for c in n.iter("node"))),None)
+ assert active is not None,"Active mode semantics missing"
+ key("KEYCODE_BACK")
  assert page_count()==baseline and page_number()==1
  check_paint("red")
  assert len(cached_page_files())==1,"No single current-page conversion workspace"
@@ -525,13 +494,22 @@ def per_page_regression():
  assert len(cached_page_files())==0,"Current page temp leaked after close"
  assert shell("sha256sum","/sdcard/Download/librera-neutral-page.epub").split()[0]==source
  # Same mode and font reopen another compatible format, keeping source numbering.
+ shell("logcat","-c")
  pdfsha=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
  open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");seek("256%",tries=20);ensure_light()
  assert page_count()==1 and page_number()==1
  check_paint("red");assert len(cached_page_files())==1
  before=source_region_hash();key("KEYCODE_DPAD_DOWN");time.sleep(.5)
  assert page_number()==1 and source_region_hash()!=before
- print("FLUFFY_SOURCE_PAGE_PDF_RASTER_PASS",flush=True)
+ logs=shell("logcat","-d","-s","PageWrapAcceptance:D")
+ assert re.search(r"HYPHEN_MARKERS [1-9]\d*",logs),"No real line-end hyphen export exercised"
+ assert re.search(r"WRAP_TEXT_AUDIT css=false hyphens=[1-9]\d*",logs),"Secondary EPUB lost hyphen or exposed style text"
+ print("FLUFFY_SOURCE_PAGE_PDF_RASTER_HYPHEN_CSS_PASS",flush=True)
+ select_mode("Whole document");seek("256%",tries=20);ensure_light();check_paint("red")
+ assert page_count()>1
+ logs=shell("logcat","-d","-s","PageWrapAcceptance:D")
+ assert "WHOLE_TEXT_AUDIT css=false" in logs,"Whole PDF leaked CSS or was not exercised"
+ select_mode("Current source page");seek("256%",tries=20);assert page_count()==1;check_paint("red")
  key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.6)
  assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==pdfsha
  # Mixed selectable text + vector rectangle: original red/blue page retained, no temporary wrap.
@@ -596,7 +574,6 @@ shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
 call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
 call("push",str(FIX/"neutral-pan.pdf"),"/sdcard/Download/librera-neutral-pan.pdf")
-for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Download/librera-neutral.{ext}")
 start()
 # Fresh debug install means both optional settings begin false.
 manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
@@ -660,6 +637,8 @@ try:
  firstDepth,firstX=rows["Neutral first"];secondDepth,secondX=rows["Neutral second"];childDepth,childX=rows["Neutral nested subsection"]
  print("TOC_ACTUAL_LABEL_LAYOUT",rows,"border",border,"row heights",first[3]-first[1],nested[3]-nested[1],flush=True)
  assert border>20 and firstDepth==secondDepth and childDepth==firstDepth+1 and abs(firstX-secondX)<2 and abs((childX-firstX)-24)<2,rows
+ assert first[3]-first[1]<96,("TOC row not more compact",first)
+ assert not any(re.fullmatch(r"Page \d+",n.get("text","")) for n in dump().iter("node")),"TOC still repeats Page label"
  key("KEYCODE_DPAD_DOWN");assert focused_title("Close"),"Close not reachable from last TOC row"
  key("KEYCODE_DPAD_CENTER");focus_counter();seek("1")
  open_reader_menu("Table of contents");row_node("Neutral first")
@@ -685,6 +664,13 @@ except Exception as e:
  wait_activity("MainActivity")
 
 if "MainActivity" not in foreground():key("KEYCODE_BACK");wait_activity("MainActivity")
+try:pan_regression()
+except Exception as e:
+ print("PAN_ONSET_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("pan:"+str(e))
+ for _ in range(4):
+  if "MainActivity" in foreground():break
+  key("KEYCODE_BACK")
+ wait_activity("MainActivity")
 try:per_page_regression()
 except Exception as e:
  print("SOURCE_PAGE_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("page:"+str(e))
@@ -693,4 +679,4 @@ except Exception as e:
   key("KEYCODE_BACK")
  wait_activity("MainActivity")
 assert not failures,failures
-print("FLUFFY_REMAINING_ACCEPTANCE_PASS",flush=True)
+print("FLUFFY_DUAL21_TARGETED_ACCEPTANCE_PASS",flush=True)

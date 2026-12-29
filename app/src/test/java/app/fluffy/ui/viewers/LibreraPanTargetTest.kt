@@ -1,6 +1,7 @@
 package app.fluffy.ui.viewers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibreraPanTargetTest {
@@ -27,5 +28,24 @@ class LibreraPanTargetTest {
         assertEquals(LibreraPanBounds(960, 160), fitted)
         assertEquals(LibreraPanPoint(0, -160), LibreraPanTarget.next(LibreraPanPoint(0,-150), null,0,-70,fitted))
         assertEquals(LibreraPanBounds(0,0), LibreraPanBounds.from(1000f,700f,1920,1080,1f))
+    }
+    @Test fun holdAcceleratesWithoutJumpAndKeepsExistingSteadyVelocity() {
+        val distance=600;val step=54
+        val curve=LibreraHoldCurve.create(distance,step)
+        fun x(ms:Int)=distance*curve.progress(ms.toFloat()/curve.durationMs)
+        assertEquals(0f,x(0),.001f)
+        assertEquals(distance.toFloat(),curve.progress(1f)*distance,.001f)
+        val initial=x(16)-x(0)
+        val second=x(32)-x(16)
+        val steady=x(180)-x(164)
+        assertTrue(initial in 0f..second && second<steady)
+        assertEquals(step*16f/120f,steady,.1f)
+        for(i in 0 until curve.durationMs) assertTrue(x(i+1)>=x(i))
+    }
+    @Test fun shortHeldDistanceRemainsBounded() {
+        val curve=LibreraHoldCurve.create(2,140)
+        assertEquals(0f,curve.progress(0f),.001f)
+        assertEquals(1f,curve.progress(1f),.001f)
+        assertTrue(curve.progress(.5f) in 0f..1f)
     }
 }
