@@ -119,8 +119,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
         if(!rows.isNullOrEmpty()){
             withTimeoutOrNull(1500L){snapshotFlow{listState.layoutInfo.visibleItemsInfo.any{it.index==0}}.first{it}}
             withFrameNanos { }
-            val accepted=runCatching{first.requestFocus()}.getOrDefault(false)
-            if(!accepted){withFrameNanos { };runCatching{first.requestFocus()}}
+            runCatching{first.requestFocus()}
         }
     }
     // Standard Info AlertDialog surface, title and close style. Actual source titles/targets
