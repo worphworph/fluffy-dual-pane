@@ -115,6 +115,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -233,6 +234,11 @@ private fun FullscreenLibreraViewer(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val reflowPrefs=remember(context){LibreraReflowPreferences(context)}
+    var startupPreference by remember(uri){mutableStateOf(reflowPrefs.load())}
+    var startupReflow by remember(uri){mutableStateOf(false)}
+    var startupPdfText by remember(uri){mutableStateOf(false)}
+    var startupLayoutFailure by remember(uri){mutableStateOf(false)}
     var doc by remember(uri) { mutableStateOf<LibreraDoc?>(null) }
     var loading by remember(uri) { mutableStateOf(true) }
     var loadError by remember(uri) { mutableStateOf<String?>(null) }
@@ -247,13 +253,37 @@ private fun FullscreenLibreraViewer(
         loading = true
         loadError = null
         passwordNeeded = false
+        startupReflow=false;startupPdfText=false;startupLayoutFailure=false
+        startupPreference=reflowPrefs.load()
+        val preferred=startupPreference
+        var unowned:LibreraDoc?=null
         try {
-            doc = LibreraDoc.open(context,io,uri,displayName,openingConfig.screenWidthDp,openingConfig.screenHeightDp-64,password)
+            val w=openingConfig.screenWidthDp
+            val h=openingConfig.screenHeightDp-64
+            val current=LibreraDoc.open(context,io,uri,displayName,w,h,password)
+            unowned=current
+            if(preferred.enabled && (current.isTextReflowable || current.isPdfReflowCandidate)) {
+                try {
+                    if(current.isPdfReflowCandidate)startupPdfText=current.hasPdfText(0)
+                    if(current.isTextReflowable||startupPdfText) {
+                        current.setReflow(true,preferred.fontSize,w,h,0)
+                        startupReflow=true
+                    }
+                } catch(e:CancellationException){throw e}
+                catch(e:Exception){startupLayoutFailure=true}
+            }
+            // Transfer ownership only after all asynchronous startup work; on Back/cancel
+            // the unowned native session must be closed and temporary files removed.
+            doc=current
+            unowned=null
         } catch (e: CancellationException) { throw e }
         catch(e:Exception) {
             passwordNeeded = e.cause is org.ebookdroid.droids.mupdf.codec.exceptions.MuPdfPasswordException || e is org.ebookdroid.droids.mupdf.codec.exceptions.MuPdfPasswordException
             loadError = pdfLoadError
-        } finally { loading = false }
+        } finally {
+            unowned?.let{ pending -> withContext(NonCancellable+Dispatchers.IO){pending.close()} }
+            loading = false
+        }
     }
 
     if (loading) {
@@ -282,12 +312,12 @@ private fun FullscreenLibreraViewer(
     var pageCount by remember(doc) { mutableStateOf(doc!!.pageCount) }
     var layoutEpoch by remember(doc) { mutableStateOf(0) }
     var layoutPage by remember(doc) { mutableStateOf(0) }
-    var textReflow by remember(doc) { mutableStateOf(false) }
-    var textSize by remember(doc) { mutableStateOf(24) }
-    var textSizePreferred by remember(doc) { mutableStateOf(24) }
+    var textReflow by remember(doc) { mutableStateOf(startupReflow) }
+    var textSize by remember(doc) { mutableStateOf(startupPreference.fontSize) }
+    var textSizePreferred by remember(doc) { mutableStateOf(startupPreference.preferredSize) }
     var layoutBusy by remember(doc) { mutableStateOf(false) }
-    var layoutFailure by remember(doc) { mutableStateOf(false) }
-    var pdfTextAvailable by remember(doc) { mutableStateOf(false) }
+    var layoutFailure by remember(doc) { mutableStateOf(startupLayoutFailure) }
+    var pdfTextAvailable by remember(doc) { mutableStateOf(startupPdfText) }
     val pagerState = key(layoutEpoch) { rememberPagerState(initialPage = layoutPage, pageCount = { pageCount }) }
     BackHandler { onClose() }
 
@@ -355,8 +385,9 @@ private fun FullscreenLibreraViewer(
                 val h=with(density){viewportH.toDp().value.roundToInt()}
                 val mapped=current.setReflow(enabled,size,w,h,page)
                 layoutPage=mapped;pageCount=current.pageCount
-                textReflow=enabled;textSize=size
-                if(size>18)textSizePreferred=size
+                val saved=LibreraReflowPreference(textReflow,textSize,textSizePreferred).selected(enabled,size)
+                textReflow=saved.enabled;textSize=saved.fontSize;textSizePreferred=saved.preferredSize
+                reflowPrefs.save(saved)
                 zoomMode=false;zoomTarget=1f
                 layoutEpoch++
             } catch(e:CancellationException){ throw e }

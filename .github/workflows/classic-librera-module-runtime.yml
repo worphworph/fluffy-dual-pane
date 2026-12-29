@@ -117,8 +117,8 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      # Exact final product candidate 96c31ee6 unit tests and Kotlin compilation
-      # passed in 52573339871. Retry only actual UI harness after file list visibility.
+      - name: Verify exact updated product unit tests and Kotlin compilation
+        run: ./gradlew --build-cache :app:testDebugUnitTest :app:compileDebugKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
       - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
         run: |
           python3 - <<'PY'
@@ -159,7 +159,7 @@ jobs:
           apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
           test -n "$apk"
           command -v ffmpeg
-          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk" --pan-only
+          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
       - name: Final neutral diagnostic
         if: always()
         run: timeout 10 adb -s emulator-5554 logcat -d -s ModuleSmoke:I AndroidRuntime:E || true

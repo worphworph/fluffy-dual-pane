@@ -353,38 +353,56 @@ def page_count():
   time.sleep(.5)
  raise RuntimeError("Missing reader page count")
 def reflow_regression():
+ # Start from default off and explicit reader-only setting.
  open_file("librera-neutral-reflow.epub","LibreraViewerActivity");ensure_light()
  before=page_count();assert before>2,before
  focus_counter();key("KEYCODE_DPAD_DOWN");key("KEYCODE_DPAD_DOWN")
  tap("More");tap("Reflow text");tap("Text reflow: Off");tap("Apply")
  seek("133%",tries=15);after=page_count();assert after>before,(before,after)
- # The reflowed position is not reset to first page; D-pad still navigates.
  focus_counter()
  root=dump()
  focused=next(n for n in root.iter("node") if n.get("focused")=="true" and any(re.search(r"/\s*\d+",c.get("text","")) for c in n.iter("node")))
  current=next(int(n.get("text")) for n in focused.iter("node") if re.fullmatch(r"\d+",n.get("text","")))
  assert current>1,("reflow reset reading location",current)
- key("KEYCODE_DPAD_DOWN");time.sleep(.5)
- tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
- seek("100%",tries=15);assert page_count()==before
+ tap("+");seek("144%",tries=15)
  print("FLUFFY_EPUB_REFLOW_PASS",before,after,flush=True)
  key("KEYCODE_BACK");wait_activity("MainActivity")
- source=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
- open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");ensure_light()
- assert page_count()==1
- tap("More");tap("Reflow text");tap("Text reflow: Off");tap("Apply")
- seek("133%",tries=20);converted=page_count();assert converted>=1
- check_paint("red")
- tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
- seek("100%",tries=15);assert page_count()==1
+ # Same document must restore global text size on new Activity, without saving page position.
+ open_file("librera-neutral-reflow.epub","LibreraViewerActivity");seek("144%",tries=15);ensure_light()
+ assert page_count()>before
  key("KEYCODE_BACK");wait_activity("MainActivity")
- assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
- print("FLUFFY_PDF_REFLOW_PASS",converted,"source unchanged, embedded image painted",flush=True)
- open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light()
+ print("FLUFFY_REFLOW_SAME_EPUB_REOPEN_PASS",flush=True)
+ # Different compatible book shares the preference.
+ open_file("librera-neutral.epub","LibreraViewerActivity");seek("144%",tries=15);ensure_light()
+ tap("More");tap("Reflow text");seek("Text reflow: On");seek("Text size: 26")
+ tap("Cancel");key("KEYCODE_BACK");wait_activity("MainActivity")
+ print("FLUFFY_REFLOW_SECOND_EPUB_PASS",flush=True)
+ # Scanned PDF must neither trigger conversion nor reset the global setting.
+ open_file("librera-neutral-scanned.pdf","LibreraViewerActivity");ensure_light();seek("100%")
  tap("More");time.sleep(2)
  assert not any(n.get("text")=="Reflow text" for n in dump().iter("node"))
  key("KEYCODE_BACK");key("KEYCODE_BACK");wait_activity("MainActivity")
  print("FLUFFY_SCANNED_REFLOW_HIDDEN_PASS",flush=True)
+ # Global ON must automatically convert a real text PDF on reopen; original is immutable.
+ source=shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]
+ open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");seek("144%",tries=20);ensure_light()
+ converted=page_count();assert converted>1
+ check_paint("red")
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
+ open_file("librera-neutral-reflow.pdf","LibreraViewerActivity");seek("144%",tries=20);ensure_light()
+ assert page_count()>1
+ tap("More");tap("Reflow text");tap("Text reflow: On");tap("Apply")
+ seek("100%",tries=15);assert page_count()==1
+ key("KEYCODE_BACK");wait_activity("MainActivity")
+ assert shell("sha256sum","/sdcard/Download/librera-neutral-reflow.pdf").split()[0]==source
+ print("FLUFFY_PDF_REFLOW_REOPEN_PASS",converted,"source unchanged, embedded image painted",flush=True)
+ # Explicit OFF in PDF applies to every book and preserves last font selection.
+ open_file("librera-neutral-reflow.epub","LibreraViewerActivity");seek("100%",tries=15);ensure_light()
+ assert page_count()==before
+ tap("More");tap("Reflow text");seek("Text reflow: Off");tap("Text reflow: Off");seek("Text size: 26")
+ tap("Cancel");key("KEYCODE_BACK");wait_activity("MainActivity")
+ print("FLUFFY_REFLOW_GLOBAL_OFF_FONT_RETAINED_PASS",flush=True)
 
 def memory(tag):
  pid=shell("pidof",PKG).strip().split()[0]
