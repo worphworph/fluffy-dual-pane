@@ -147,12 +147,13 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
 
         setContent {
             val s = settings.settingsFlow.collectAsState(initial = null).value ?: return@setContent
-            val coroutineScope = rememberCoroutineScope()
+            val prefs = remember { getSharedPreferences("librera_color", Context.MODE_PRIVATE) }
+            var readerColor by remember { mutableStateOf(runCatching { PdfColorMode.valueOf(prefs.getString("mode", s.pdfColorMode.name) ?: s.pdfColorMode.name) }.getOrDefault(s.pdfColorMode)) }
             AppTheme(settings = s) {
                 val onColorModeChange: (PdfColorMode) -> Unit = { mode ->
-                    coroutineScope.launch { settings.updateSettings { it.copy(pdfColorMode = mode) } }
+                    readerColor = mode; prefs.edit().putString("mode",mode.name).apply()
                 }
-                FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s, onColorModeChange, onClose = { finish() })
+                FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange, onClose = { finish() })
             }
         }
     }

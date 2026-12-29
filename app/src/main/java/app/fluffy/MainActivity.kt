@@ -464,7 +464,7 @@ class MainActivity : AppCompatActivity() {
 
                         is PendingAction.OpenArchive -> {
                             if (s.enableClassicLibrera) {
-                                val display = io.queryDisplayName(action.uri)
+                                val display = withContext(Dispatchers.IO) { io.queryDisplayName(action.uri) }
                                 if (!LibreraReaderRoute.open(this@MainActivity, action.uri, display)) backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
                             } else backStack.add(ScreenKey.Archive(uri = action.uri.toString()))
                             paneVM.clearPendingAction()
@@ -658,7 +658,7 @@ class MainActivity : AppCompatActivity() {
 
                                         onOpenArchive = { arch ->
                                             if (s.enableClassicLibrera) lifecycleScope.launch {
-                                                val display = io.queryDisplayName(arch)
+                                                val display = withContext(Dispatchers.IO) { io.queryDisplayName(arch) }
                                                 if (!LibreraReaderRoute.open(this@MainActivity, arch, display)) backStack.add(ScreenKey.Archive(uri = arch.toString()))
                                             } else backStack.add(ScreenKey.Archive(uri = arch.toString()))
                                         },
