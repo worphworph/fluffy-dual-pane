@@ -68,7 +68,13 @@ def screen_pixels():
   red+=rr>175 and gg<110 and bb<110
   blue+=bb>175 and rr<110 and gg<110
  return red,blue
+def ensure_light():
+ root=dump()
+ for n in root.iter("node"):
+  if n.get("content-desc")=="Switch to light":tapnode(n);return
+
 def check_paint(which):
+ ensure_light()
  for i in range(20):
   red,blue=screen_pixels()
   if (red if which=="red" else blue)>1000:

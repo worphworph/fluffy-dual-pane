@@ -6,7 +6,7 @@ public final class MainActivity extends Activity{
  ImageView view;
  File asset(String n)throws Exception{File out=new File(getCacheDir(),n);try(var in=getAssets().open(n)){Files.copy(in,out.toPath(),StandardCopyOption.REPLACE_EXISTING);}return out;}
  void require(boolean p,String why)throws Exception{if(!p)throw new IOException(why);}
- int maps()throws Exception{int n=0;for(String l:Files.readAllLines(Path.of("/proc/self/maps")))if(l.matches(".*lib(mupdf|archive|mobi|djvu|tiff)\\.so.*"))n++;return n;}
+ int maps()throws Exception{int n=0;for(String l:Files.readAllLines(java.nio.file.Path.of("/proc/self/maps")))if(l.matches(".*lib(mupdf|archive|mobi|djvu|tiff)\\.so.*"))n++;return n;}
  void state(String tag)throws Exception{Log.i("ModuleSmoke","STATE "+tag+" nativeMaps="+maps()+" pssKiB="+Debug.getPss());}
  void show(Bitmap b){runOnUiThread(()->view.setImageBitmap(b));}
  int nonwhite(Bitmap b){int n=0;for(int y=0;y<b.getHeight();y+=2)for(int x=0;x<b.getWidth();x+=2){int c=b.getPixel(x,y)&0xffffff;if(c<0xebebeb)n++;}return n;}
