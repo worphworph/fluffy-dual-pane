@@ -2,6 +2,8 @@ package test.foliate.smoke
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.content.Intent
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -17,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import app.fluffy.ui.viewers.integrated.FoliateOutlineDialog
 import app.fluffy.ui.viewers.integrated.FoliateOutlineItem
+import app.fluffy.ui.viewers.integrated.FoliateProgressCounter
+import app.fluffy.ui.viewers.integrated.FoliateCounterActions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -33,6 +37,12 @@ private const val TAG = "FoliateSmoke"
 class MainActivity : ComponentActivity() {
     private val handler=Handler(Looper.getMainLooper())
     private val toolbarFocus=FocusRequester()
+    private val counterFocus=FocusRequester()
+    private var counterFocused by mutableStateOf(false)
+    private var progress by mutableStateOf(0.0)
+    private var scale by mutableStateOf(1.0)
+    private var dark by mutableStateOf(false)
+    private var keep by mutableStateOf(false)
     private var web:WebView?=null
     private lateinit var book:ByteArray
     private var started=false
@@ -57,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     Log.e(TAG,"reader failed "+json.optString("failure"));failed=true
                 }
                 if(json.optBoolean("ready")){
+                    progress=json.optDouble("progress",0.0)
                     tocTarget=json.optJSONArray("toc")?.optJSONObject(1)?.optString("target")
                     ready=true
                     if(!visualReported){visualReported=true;reportGeometry(w,"initial")}
@@ -75,16 +86,29 @@ class MainActivity : ComponentActivity() {
     @Composable private fun Screen(){
         LaunchedEffect(Unit){withFrameNanos{};runCatching{toolbarFocus.requestFocus()}}
         LaunchedEffect(ready){
-            if(ready){web?.isFocusable=true;web?.isFocusableInTouchMode=true;web?.requestFocus()}
+            if(ready){withFrameNanos{};runCatching{counterFocus.requestFocus()}}
         }
         Scaffold(topBar={
             TopAppBar(modifier=Modifier.onPreviewKeyEvent { e ->
-                if(e.key==Key.DirectionDown&&e.type==KeyEventType.KeyDown){if(ready)web?.requestFocus();true}
-                else e.key==Key.DirectionDown&&e.type==KeyEventType.KeyUp
-            },title={Text("Neutral Foliate Android test")},navigationIcon={
+                if(!counterFocused&&e.key==Key.DirectionDown&&e.type==KeyEventType.KeyDown){if(ready)counterFocus.requestFocus();true}
+                else !counterFocused&&e.key==Key.DirectionDown&&e.type==KeyEventType.KeyUp
+            },title={
+                if(ready) FoliateProgressCounter(progress,counterFocus,false,FoliateCounterActions(
+                    step={delta->Log.i(TAG,"page_step=$delta");web?.evaluateJavascript("window.fluffyReader.turn($delta)",null)},
+                    pan={dx,dy->Log.i(TAG,"pan=$dx,$dy")},
+                    scale={delta->scale=(scale+delta).coerceIn(.7,2.5);applyPalette()},
+                    toggleScale={scale=if(scale>1.01)1.0 else 1.6;Log.i(TAG,"scale=$scale");applyPalette()},
+                    jump={Log.i(TAG,"counter_jump");outlineOpen=true}
+                ),onFocused={focused->counterFocused=focused;if(focused)Log.i(TAG,"focus=counter")}) else Text("Neutral Foliate Android test")
+            },navigationIcon={
                 TextButton(onClick={outlineOpen=true},modifier=Modifier.focusRequester(toolbarFocus).onFocusChanged{
                     if(it.isFocused)Log.i(TAG,"focus=toolbar")
                 }){Text("Contents")}
+            },actions={
+                TextButton(onClick={dark=!dark;Log.i(TAG,"palette="+if(dark)if(keep)"preserve" else "sepia" else "light");applyPalette()},
+                    modifier=Modifier.onFocusChanged{if(it.isFocused)Log.i(TAG,"focus=night")}){Text("Night")}
+                TextButton(onClick={keep=!keep;Log.i(TAG,"keep=$keep");applyPalette()},
+                    modifier=Modifier.onFocusChanged{if(it.isFocused)Log.i(TAG,"focus=keep")}){Text("Keep colors")}
             })
         }){padding->
             Box(Modifier.fillMaxSize().padding(padding),contentAlignment=Alignment.Center){
@@ -97,8 +121,8 @@ class MainActivity : ComponentActivity() {
             FoliateOutlineDialog("Contents","Close",rows,onChoose={index->
                 Log.i(TAG,"toc_selected=$index")
                 outlineOpen=false
-                web?.requestFocus()
-            },onDismiss={outlineOpen=false;web?.requestFocus()},
+                runCatching{counterFocus.requestFocus()}
+            },onDismiss={outlineOpen=false;runCatching{counterFocus.requestFocus()}},
                 onRowFocused={index->Log.i(TAG,"toc_focus=$index ")})
         }
     }
@@ -185,22 +209,18 @@ class MainActivity : ComponentActivity() {
             })
         }
     }
-    override fun dispatchKeyEvent(event:KeyEvent):Boolean{
-        if(ready&&web?.hasFocus()==true&&event.keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP)){
-            if(event.action==KeyEvent.ACTION_DOWN)when(event.keyCode){
-                KeyEvent.KEYCODE_DPAD_UP->runCatching{toolbarFocus.requestFocus()}
-                KeyEvent.KEYCODE_DPAD_RIGHT->{
-                    val target=tocTarget
-                    if(target!=null)web?.evaluateJavascript("window.fluffyReader.go("+JSONObject.quote(target)+")",null)
-                    handler.postDelayed({web?.let{reportGeometry(it,"chapter2")}},1000)
-                }
-                KeyEvent.KEYCODE_DPAD_LEFT->{
-                    web?.evaluateJavascript("window.fluffyReader.style(1,true)",null)
-                    handler.postDelayed({web?.let{reportGeometry(it,"dark")}},500)
-                }
-            }
-            return true
-        }
-        return super.dispatchKeyEvent(event)
+    private fun applyPalette(){
+        web?.evaluateJavascript("window.fluffyReader.style($scale,$dark,$keep)",null)
     }
+    override fun onNewIntent(intent:Intent){
+        super.onNewIntent(intent)
+        if(intent.getBooleanExtra("neutral_long_ok",false)){
+            val down=SystemClock.uptimeMillis()
+            dispatchKeyEvent(KeyEvent(down,down,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_CENTER,0))
+            handler.postDelayed({
+                dispatchKeyEvent(KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_CENTER,0))
+            },650)
+        }
+    }
+
 }
