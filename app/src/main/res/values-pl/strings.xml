@@ -454,4 +454,5 @@
     <string name="librera_reflow_failed">Nie udało się dopasować tekstu. Zachowano poprzedni układ.</string>
     <string name="setting_librera_oled_shift">Przesunięcie pikseli OLED Librera (px)</string>
     <string name="setting_librera_oled_shift_desc">Przesunięcie w fizycznych pikselach przy włączonym trybie OLED czytnika.</string>
+    <string name="librera_oled_settings">Ustawienia OLED</string>
 </resources>

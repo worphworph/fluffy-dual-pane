@@ -510,4 +510,5 @@
     <string name="librera_reflow_failed">Unable to reflow this document. The previous layout is kept.</string>
     <string name="setting_librera_oled_shift">Librera OLED pixel shift (px)</string>
     <string name="setting_librera_oled_shift_desc">Physical-pixel shift while the optional OLED reader mode is enabled.</string>
+    <string name="librera_oled_settings">OLED settings</string>
 </resources>

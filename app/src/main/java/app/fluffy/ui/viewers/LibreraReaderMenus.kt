@@ -19,12 +19,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.fluffy.R
+import app.fluffy.ui.dialogs.FluffyDialog
+import app.fluffy.ui.dialogs.SliderSettingContent
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_BRIGHTNESS,REFLOW,OLED_SHIFT }
+internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_SETTINGS,REFLOW }
 @Composable internal fun LibreraMenuItem(icon:ImageVector,label:Int,close:()->Unit,enabled:Boolean=true,action:()->Unit){
     DropdownMenuItem(text={Text(stringResource(label))},leadingIcon={Icon(icon,null)},enabled=enabled,onClick={close();action()})
 }
@@ -116,4 +118,24 @@ private class LibreraBookmarkStore(context:Context,id:String){
         }
     },confirmButton={Button(onClick={onApply(active,size)}){Text(stringResource(R.string.apply))}},
     dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
+}
+
+@Composable internal fun LibreraOledSettingsDialog(brightness:Float,shift:Float,onDismiss:()->Unit,onApply:(Float,Float)->Unit){
+    var selectedBrightness by remember(brightness){mutableFloatStateOf(brightness)}
+    var selectedShift by remember(shift){mutableFloatStateOf(shift)}
+    val first=remember{FocusRequester()}
+    LaunchedEffect(Unit){runCatching{first.requestFocus()}}
+    FluffyDialog(
+        onDismissRequest=onDismiss,title=stringResource(R.string.librera_oled_settings),
+        confirmButton={TextButton(onClick={onApply(selectedBrightness,selectedShift)},colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.primary)){Text(stringResource(R.string.apply))}},
+        dismissButton={TextButton(onClick=onDismiss,colors=ButtonDefaults.textButtonColors(contentColor=MaterialTheme.colorScheme.onSurfaceVariant)){Text(stringResource(R.string.cancel))}}
+    ){
+        Text(stringResource(R.string.setting_librera_oled_brightness),style=MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        SliderSettingContent(selectedBrightness,30f,100f,5f,sliderModifier=Modifier.focusRequester(first)){selectedBrightness=it}
+        Spacer(Modifier.height(16.dp))
+        Text(stringResource(R.string.setting_librera_oled_shift),style=MaterialTheme.typography.titleSmall)
+        Spacer(Modifier.height(8.dp))
+        SliderSettingContent(selectedShift,1f,8f,1f){selectedShift=it}
+    }
 }

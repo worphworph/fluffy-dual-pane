@@ -99,7 +99,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import app.fluffy.R
-import app.fluffy.ui.dialogs.SliderSettingDialog
 import app.fluffy.cache.CacheManager
 import app.fluffy.data.repository.AppSettings
 import app.fluffy.data.repository.SettingsRepository
@@ -166,8 +165,9 @@ class LibreraViewerActivity : ComponentActivity(), KoinComponent {
                     readerColor = mode; prefs.edit().putString("mode",mode.name).apply()
                 }
                 FullscreenLibreraViewer(inputUri, originalUri, displayName, io, s.copy(pdfColorMode=readerColor), onColorModeChange,
-                    onOledBrightnessChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledBrightness", value) } },
-                    onOledShiftChange = { value -> viewerScope.launch { settings.updateSetting("libreraOledShift", value) } },
+                    onOledSettingsChange = { brightness, shift -> viewerScope.launch {
+                        settings.updateSettings { it.copy(libreraOledBrightness=brightness,libreraOledShift=shift) }
+                    } },
                     readerResumed = readerResumed, setOledKeyHandler = { oledKeyHandler = it }, onClose = { finish() })
             }
         }
@@ -227,8 +227,7 @@ private fun FullscreenLibreraViewer(
     io: SafIo,
     appSettings: AppSettings,
     onColorModeChange: (PdfColorMode) -> Unit,
-    onOledBrightnessChange: (Float) -> Unit,
-    onOledShiftChange: (Float) -> Unit,
+    onOledSettingsChange: (Float,Float) -> Unit,
     readerResumed: Boolean,
     setOledKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
@@ -560,10 +559,7 @@ private fun FullscreenLibreraViewer(
                                 }
                                 if(active?.isTextReflowable==true || pdfTextAvailable)
                                     LibreraMenuItem(Icons.Filled.List,R.string.librera_text_reflow,close,!layoutBusy) { readerMenu=LibreraMenu.REFLOW }
-                                if (oledEnabled) {
-                                    LibreraMenuItem(Icons.Outlined.LightMode,R.string.setting_librera_oled_brightness,close) { readerMenu=LibreraMenu.OLED_BRIGHTNESS }
-                                    LibreraMenuItem(Icons.Filled.List,R.string.setting_librera_oled_shift,close) { readerMenu=LibreraMenu.OLED_SHIFT }
-                                }
+                                if (oledEnabled) LibreraMenuItem(Icons.Outlined.LightMode,R.string.librera_oled_settings,close) { readerMenu=LibreraMenu.OLED_SETTINGS }
                             },
                             onOverlayChanged = if (oledEnabled) ({ actionOverlayOpen = it }) else null
                         )
@@ -818,19 +814,11 @@ private fun FullscreenLibreraViewer(
                 onDismiss = closeReaderMenu,
                 onApply = { enabled, size -> closeReaderMenu(); changeTextLayout(enabled,size) }
             )
-            LibreraMenu.OLED_BRIGHTNESS -> SliderSettingDialog(
-                title = stringResource(R.string.setting_librera_oled_brightness),
-                currentValue = appSettings.libreraOledBrightness,
-                min = 30f, max = 100f, step = 5f,
+            LibreraMenu.OLED_SETTINGS -> LibreraOledSettingsDialog(
+                brightness = appSettings.libreraOledBrightness,
+                shift = appSettings.libreraOledShift,
                 onDismiss = closeReaderMenu,
-                onValueSelected = { value -> onOledBrightnessChange(value); closeReaderMenu() }
-            )
-            LibreraMenu.OLED_SHIFT -> SliderSettingDialog(
-                title = stringResource(R.string.setting_librera_oled_shift),
-                currentValue = appSettings.libreraOledShift,
-                min = 1f, max = 8f, step = 1f,
-                onDismiss = closeReaderMenu,
-                onValueSelected = { value -> onOledShiftChange(value); closeReaderMenu() }
+                onApply = { brightness,shift -> onOledSettingsChange(brightness,shift);closeReaderMenu() }
             )
             null -> Unit
         }
