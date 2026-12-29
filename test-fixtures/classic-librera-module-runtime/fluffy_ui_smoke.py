@@ -64,9 +64,21 @@ def downloads():
  if any(n.get("text","").startswith("librera-neutral") for n in root.iter("node")):return
  raise RuntimeError("Downloads not accessible: "+str(labels(root)))
 def open_file(name, activity):
- try: tap(name)
- except RuntimeError:
-  downloads();tap(name)
+ # New fixtures can put older items below the viewport. Search actual visible
+ # rows, scroll the real file list (not settings) both ways, and open the row.
+ root=dump()
+ if not any("/storage/emulated/0/Download" in (n.get("text","")+n.get("content-desc","")) for n in root.iter("node")):
+  downloads()
+ def try_visible(root):
+  for n in root.iter("node"):
+   if name in (n.get("text"),n.get("content-desc")):tapnode(n);return True
+  return False
+ if not try_visible(dump()):
+  found=False
+  for x1,y1,x2,y2 in [(480,320,480,880)]*5+[(480,880,480,320)]*10:
+   shell("input","swipe",str(x1),str(y1),str(x2),str(y2),"280");time.sleep(.25)
+   if try_visible(dump()):found=True;break
+  if not found:raise RuntimeError("File not visible after bounded actual directory scroll: "+name)
  wait_activity(activity)
 def screen_pixels():
  raw=call("exec-out","screencap",timeout=10)
@@ -276,7 +288,7 @@ def oled_regression():
  # Source blue is also reduced to 80%; original page navigation remains.
  assert color_count((0,0,204),15)>100,"unzoomed next page wrong after OLED wake"
  # Reader-only placement uses the previously tested exact same dialog.
- key("KEYCODE_DPAD_LEFT");tap("More");tap("OLED settings");seek("80.0");seek("Librera OLED pixel shift (px)")
+ key("KEYCODE_DPAD_LEFT");tap("More");tap("OLED settings");seek("80.0")
  root=dump();slider=next((n for n in root.iter("node") if "SeekBar" in n.get("class","")),None)
  if slider is None:raise RuntimeError("OLED brightness slider not exposed: "+str(labels(root)))
  tapnode(slider);key("KEYCODE_DPAD_RIGHT")
@@ -290,9 +302,15 @@ def oled_regression():
  key("KEYCODE_DPAD_DOWN")
  root=dump();focused=next((n for n in root.iter("node") if n.get("focused")=="true" and "SeekBar" in n.get("class","")),None)
  assert focused is not None,("Second OLED slider not focused",labels(root))
+ def focused_slider_value():
+  root=dump()
+  node=next(n for n in root.iter("node") if n.get("focused")=="true" and "SeekBar" in n.get("class",""))
+  y=int(re.findall(r"\d+",node.get("bounds"))[1])
+  vals=[(int(re.findall(r"\d+",n.get("bounds"))[1]),float(n.get("text"))) for n in root.iter("node") if re.fullmatch(r"\d+\.\d",n.get("text","")) and int(re.findall(r"\d+",n.get("bounds"))[1])<y]
+  return max(vals)[1]
+ assert focused_slider_value()==2.0,("D-pad did not focus shift slider",labels(root))
  for _ in range(8):key("KEYCODE_DPAD_RIGHT")
- root=dump()
- assert sum(n.get("text","")=="8.0" for n in root.iter("node"))>=2,("Shift slider did not reach8",labels(root))
+ assert focused_slider_value()==8.0,"Shift slider did not reach8"
  tap("Apply")
  expected=round(255*chosen/100)
  time.sleep(.5)
@@ -301,7 +319,7 @@ def oled_regression():
  open_file("librera-neutral-pan.pdf","LibreraViewerActivity");key("KEYCODE_DPAD_LEFT");tap("Switch to light")
  assert color_count((expected,0,0),15)>100,"adjusted OLED luminance not persisted"
  key("KEYCODE_DPAD_LEFT");tap("More");tap("OLED settings")
- root=dump();assert sum(n.get("text","")=="8.0" for n in root.iter("node"))>=2,("Shift value not persisted",labels(root))
+ key("KEYCODE_DPAD_DOWN");assert focused_slider_value()==8.0,"Shift value not persisted"
  tap("Cancel")
  key("KEYCODE_DPAD_LEFT");beforeShift=fine_marker()
  time.sleep(6.5);afterShift=fine_marker()
@@ -399,7 +417,6 @@ shell("mkdir","-p","/sdcard/Download")
 call("push",str(FIX/"neutral.pdf"),"/sdcard/Download/librera-neutral.pdf")
 call("push",str(FIX/"neutral.epub"),"/sdcard/Download/librera-neutral.epub")
 call("push",str(FIX/"neutral-pan.pdf"),"/sdcard/Download/librera-neutral-pan.pdf")
-for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
 for ext in ("txt","html"):call("push",str(FIX/f"neutral.{ext}"),f"/sdcard/Download/librera-neutral.{ext}")
 start()
 # Fresh debug install means both optional settings begin false.
@@ -444,6 +461,8 @@ seek("2",tries=10)
 check_paint("blue")
 print("FLUFFY_EPUB_TOC_PASS",flush=True)
 key("KEYCODE_BACK");wait_activity("MainActivity")
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):call("push",str(FIX/fname),"/sdcard/Download/librera-"+fname)
+# The currently open directory must observe new files as on the real manager.
 try:reflow_regression()
 except Exception as e:
  print("REFLOW_ACCEPTANCE_FAILURE",repr(e),flush=True);failures.append("reflow:"+str(e))
@@ -451,6 +470,8 @@ except Exception as e:
   if "MainActivity" in foreground():break
   key("KEYCODE_BACK")
  wait_activity("MainActivity")
+# Remove only our new synthetic files on this ephemeral test emulator.
+for fname in ("neutral-reflow.epub","neutral-reflow.pdf","neutral-scanned.pdf"):shell("rm","-f","/sdcard/Download/librera-"+fname)
 for ext in ("txt","html"):
  open_file("librera-neutral."+ext,"TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
 print("FLUFFY_NATIVE_TEXT_ROUTE_ON_PASS",flush=True)

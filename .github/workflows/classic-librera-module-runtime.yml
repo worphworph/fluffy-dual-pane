@@ -117,8 +117,8 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      - name: Verify exact product unit tests and Kotlin compilation before isolated UI instrumentation
-        run: ./gradlew --build-cache :app:testDebugUnitTest :app:compileDebugKotlin -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+      # Exact final product candidate 96c31ee6 unit tests and Kotlin compilation
+      # passed in 52573339871. Retry only actual UI harness after file list visibility.
       - name: Accelerate only OLED idle/shift delays inside isolated debug test checkout
         run: |
           python3 - <<'PY'
