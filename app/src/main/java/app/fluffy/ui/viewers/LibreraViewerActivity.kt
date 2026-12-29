@@ -472,11 +472,14 @@ private fun FullscreenLibreraViewer(
                     val maxScale = 5f
                     val scaleAnim = remember(page) { Animatable(if (zoomMode) calibratedZoom else 1f) }
                     val offsetAnim = remember(page) { Animatable(Offset.Zero, Offset.VectorConverter) }
+                    val panMotion = remember(page, context) { LibreraPanMotion(context, scope) }
+                    DisposableEffect(panMotion) { onDispose { panMotion.stop() } }
                     var pageFitHeight by remember(page, vw, vh) { mutableFloatStateOf(vh.toFloat()) }
                     var pageFitWidth by remember(page, vw, vh) { mutableFloatStateOf(vw.toFloat()) }
                     var knownAspect by remember(page, vw, vh) { mutableStateOf(false) }
                     LaunchedEffect(page, pagerState.currentPage, calibratedZoom, zoomMode, knownAspect) {
                         if (page != pagerState.currentPage) {
+                            panMotion.stop()
                             val nextScale = if (zoomMode) calibratedZoom else 1f
                             scaleAnim.snapTo(nextScale)
                             offsetAnim.snapTo(if (zoomMode) Offset(0f, ((nextScale * pageFitHeight - vh) / 2f).coerceAtLeast(0f)) else Offset.Zero)
@@ -495,6 +498,7 @@ private fun FullscreenLibreraViewer(
 
                     @Suppress("DEPRECATION")
                     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+                        panMotion.stop()
                         val newScale = (scaleAnim.value * zoomChange).coerceIn(minScale, maxScale)
                         scope.launch { scaleAnim.snapTo(newScale) }
                         val newOffset = clampOffset(offsetAnim.value + panChange, newScale)
@@ -502,6 +506,7 @@ private fun FullscreenLibreraViewer(
                     }
 
                     fun animateZoomTo(target: Float, tap: Offset? = null, anchorTop: Boolean = false) {
+                        panMotion.stop()
                         val startScale = scaleAnim.value
                         val factor = (target / startScale).coerceIn(0.01f, 100f)
                         val startOffset = offsetAnim.value
@@ -517,13 +522,19 @@ private fun FullscreenLibreraViewer(
                         }
                     }
 
-                    LaunchedEffect(page, pagerState.currentPage) {
+                    fun panBy(dx: Int, dy: Int) {
+                        if (!knownAspect || scaleAnim.isRunning || scaleAnim.value <= 1.01f) return
+                        val bounds = LibreraPanBounds.from(pageFitWidth, pageFitHeight, vw, vh, scaleAnim.value)
+                        panMotion.move(offsetAnim.value, dx, dy, bounds) { offsetAnim.snapTo(it) }
+                    }
+
+                    LaunchedEffect(page, pagerState.currentPage, vw, vh) {
+                        panMotion.stop()
                         if (page == pagerState.currentPage) {
                             val desired = if (zoomMode) calibratedZoom else 1f
                             scaleAnim.snapTo(desired)
                             offsetAnim.snapTo(if (zoomMode) Offset(0f, ((desired * pageFitHeight - vh) / 2f).coerceAtLeast(0f)) else Offset.Zero)
-                            val panStepX = vw * 0.25f
-                            val panStepY = vh * 0.25f
+                            val panStep = LibreraPanBounds.step(vw, vh)
                             zoomIn = { zoomMode = true; animateZoomTo((scaleAnim.value + 0.25f).coerceIn(minScale, maxScale)) }
                             zoomOut = {
                                 val t = (scaleAnim.value - 0.25f).coerceIn(minScale, maxScale)
@@ -539,10 +550,10 @@ private fun FullscreenLibreraViewer(
                                 zoomMode = target > 1.01f
                                 animateZoomTo(target.coerceIn(1f, 5f), anchorTop = scaleAnim.value <= 1.01f && target > 1f)
                             }
-                            panLeft  = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(panStepX, 0f), scaleAnim.value), tween(120)) } }
-                            panRight = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(-panStepX, 0f), scaleAnim.value), tween(120)) } }
-                            panUp    = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(0f, panStepY), scaleAnim.value), tween(120)) } }
-                            panDown  = { scope.launch { offsetAnim.animateTo(clampOffset(offsetAnim.value + Offset(0f, -panStepY), scaleAnim.value), tween(120)) } }
+                            panLeft = { panBy(panStep, 0) }
+                            panRight = { panBy(-panStep, 0) }
+                            panUp = { panBy(0, panStep) }
+                            panDown = { panBy(0, -panStep) }
                         }
                     }
 
