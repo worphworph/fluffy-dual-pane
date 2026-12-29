@@ -1,0 +1,25 @@
+name: Dual16 preflight regressions
+on:
+  push:
+    branches: [test-dual16-preflight]
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: corretto
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Foliate startup regression tests
+        run: node --test app/src/test/js/foliate-startup.test.mjs
+      - name: Run all upstream and Dual16 regressions before release assembly
+        run: ./gradlew --build-cache test -PtargetAbi=arm64-v8a -PincludeUniversalApk=false
