@@ -1,0 +1,160 @@
+name: Actual extracted classic Librera module runtime
+on:
+  push:
+    branches: [test-dual24-fixed-pdf-edge]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Expose Android SDK tools
+        run: |
+          SDK="$ANDROID_HOME"
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+      - name: Validate all neutral test harness Python syntax
+        run: python3 -m py_compile test-fixtures/classic-librera-module-runtime/*.py
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: ${{ runner.temp }}/module-native
+          key: classic-librera-8c3e2508-mupdf-8ad45e92-ndk30-x86_64-scroll-only-${{ hashFiles('librera-engine/patches/strict-current-page-export.patch','test-fixtures/classic-librera-module-runtime/native_test.py') }}
+      - name: Build pinned native Librera codecs and original test inputs
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 10.3.1 https://github.com/foobnix/LibreraReader.git "$RUNNER_TEMP/LibreraSource"
+          test "$(git -C "$RUNNER_TEMP/LibreraSource" rev-parse HEAD)" = 8c3e2508f20bd06e0a47e565df29bcd1c023e6ca
+          mkdir -p test-fixtures/classic-librera-module-runtime/src/main/assets "$RUNNER_TEMP/module-native/x86_64"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config mesa-common-dev libxcursor-dev libxrandr-dev libxinerama-dev libglu1-mesa-dev libxi-dev libfreetype-dev djvulibre-bin ffmpeg
+          NDK="$ANDROID_HOME/ndk/30.0.16248370"
+          test -x "$NDK/ndk-build"
+          mkdir -p "$HOME/.gradle"
+          echo "librera_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          echo "librera_fdroid_ndk_dir=$NDK" >> "$HOME/.gradle/gradle.properties"
+          if [ ! -f "$RUNNER_TEMP/module-native/SHA256SUMS" ]; then
+            python3 test-fixtures/classic-librera-module-runtime/native_test.py "$RUNNER_TEMP/LibreraSource"
+            cp "$RUNNER_TEMP/LibreraSource/Builder/mupdf-1.28.5-fdroid/platform/librera/libs/x86_64/"lib{mupdf,archive,mobi,djvu,tiff}.so "$RUNNER_TEMP/module-native/x86_64/"
+            (cd "$RUNNER_TEMP/module-native"; sha256sum x86_64/*.so > SHA256SUMS)
+          fi
+          (cd "$RUNNER_TEMP/module-native"; sha256sum -c SHA256SUMS)
+          mkdir -p librera-engine/src/main/jniLibs
+          cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
+          python3 test-fixtures/classic-librera-module-runtime/prepare_reflow.py
+          python3 test-fixtures/classic-librera-module-runtime/prepare_pan.py
+      - uses: actions/cache/save@v4
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/module-native
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Start ephemeral Android emulator (bounded and diagnostic)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/librera-module-emulator.log"
+          trap 'echo "::error::Emulator setup failed"; test ! -f "$LOG" || tail -100 "$LOG"; timeout 5 adb devices -l || true' ERR
+          test -e /dev/kvm
+          sudo chmod 666 /dev/kvm
+          IMAGE='system-images;android-35;google_apis;x86_64'
+          sdkmanager --list_installed
+          timeout 300 sdkmanager --install "$IMAGE" emulator platform-tools
+          # Official QEMU package requires PulseAudio client runtime even with -no-audio.
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          # QEMU's bundled libraries are resolved by the emulator launcher, not raw ldd.
+          ldconfig -p | grep 'libpulse.so.0'
+          emulator -version
+          emulator -accel-check
+          # Both tools must use the exact same AVD registry and config path.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/librera-module-android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          unset ANDROID_SDK_HOME
+          mkdir -p "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
+          avdmanager list device -c
+          avdmanager create avd --force --name librera-module-neutral --package "$IMAGE" --abi x86_64 --device pixel_6 --path "$ANDROID_AVD_HOME/librera-module-neutral.avd" </dev/null
+          test -f "$ANDROID_AVD_HOME/librera-module-neutral.ini"
+          test -f "$ANDROID_AVD_HOME/librera-module-neutral.avd/config.ini"
+          grep -E '^(abi.type|image.sysdir.1|hw.cpu.arch)=' "$ANDROID_AVD_HOME/librera-module-neutral.avd/config.ini"
+          emulator -list-avds | grep -x librera-module-neutral
+          timeout 10 adb start-server
+          nohup emulator -avd librera-module-neutral -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader -memory 2048 </dev/null > "$LOG" 2>&1 &
+          EPID=$!
+          for i in $(seq 1 100); do
+            kill -0 "$EPID" || { echo "Emulator process stopped"; cat "$LOG"; exit 1; }
+            if [[ "$(timeout 4 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == "1" ]]; then break; fi
+            if [[ "$i" == 100 ]]; then tail -100 "$LOG"; exit 1; fi
+            sleep 2
+          done
+          timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
+          timeout 10 adb -s emulator-5554 shell wm size 1920x1080
+          timeout 10 adb -s emulator-5554 shell wm density 320
+      - name: Focused page edge and gate unit regressions
+        run: ./gradlew --build-cache :app:testDebugUnitTest -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native" --tests app.fluffy.ui.viewers.LibreraPanTargetTest
+      - name: Instrument only neutral page-edge acceptance
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraViewerActivity.kt")
+          s=p.read_text()
+          old="    override fun dispatchKeyEvent(event: KeyEvent): Boolean =\n        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)"
+          new="""    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+              if(event.keyCode==KeyEvent.KEYCODE_F9) {
+                  if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
+                      val down=android.os.SystemClock.uptimeMillis()
+                      val h=android.os.Handler(android.os.Looper.getMainLooper())
+                      fun send(action:Int,repeat:Int){
+                          dispatchKeyEvent(KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_DPAD_DOWN,repeat,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD))
+                      }
+                      send(KeyEvent.ACTION_DOWN,0)
+                      var delay=300L
+                      var repeat=1
+                      while(delay<2500){val r=repeat++;h.postDelayed({send(KeyEvent.ACTION_DOWN,r)},delay);delay+=75}
+                      h.postDelayed({send(KeyEvent.ACTION_UP,0)},2500L)
+                  }
+                  return true
+              }
+              return if(oledKeyHandler?.invoke(event)==true) true else super.dispatchKeyEvent(event)
+          }"""
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          s=p.read_text()
+          old="                            releasePan = { dx,dy -> panMotion.release(dx,dy) }"
+          assert s.count(old)==1
+          s=s.replace(old,'''
+                            releasePan = { dx,dy ->
+                                android.util.Log.d("EdgeAcceptance","PAN_RELEASE y=${offsetAnim.value.y.roundToInt()} bound=${LibreraPanBounds.from(pageFitWidth,pageFitHeight,vw,vh,scaleAnim.value).y}")
+                                panMotion.release(dx,dy)
+                            }''')
+          old="                                offsetAnim.snapTo(Offset(0f,LibreraFixedPaging.entryY(bounds,destination.second).toFloat()))"
+          assert s.count(old)==1
+          s=s.replace(old,old+'\n                                android.util.Log.d("EdgeAcceptance","ARRIVAL page=$page delta=${destination.second} y=${offsetAnim.value.y.roundToInt()} bound=${bounds.y} zoom=${scaleAnim.value}")')
+          p.write_text(s)
+          PY
+      - name: Assemble only debug test candidate and exercise actual manager path
+        run: |
+          set -euo pipefail
+          ./gradlew --build-cache :app:assembleDebug -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native"
+          apk="$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)"
+          test -n "$apk"
+          command -v ffmpeg
+          python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
+      - name: Final neutral diagnostic
+        if: always()
+        run: timeout 10 adb -s emulator-5554 logcat -d -s EdgeAcceptance:D AndroidRuntime:E || true
