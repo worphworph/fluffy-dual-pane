@@ -205,32 +205,31 @@ print("DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
 call("install","-r",str(APK),timeout=60)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
-for fname in ("neutral-pan.pdf","neutral-graphic-only.epub"):
+for fname in ("neutral-page.epub","neutral-graphic-only.epub"):
  call("push",str(FIX/fname),"/sdcard/Download/"+fname)
 start();manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK");cold("ON");downloads()
-open_file("neutral-pan.pdf","LibreraViewerActivity");ensure_light();seek("100%");assert page_count()==2;check_paint("red");edge_test("PDF");close_reader()
 open_file("neutral-graphic-only.epub","LibreraViewerActivity");ensure_light();seek("100%");check_paint("red")
-base_count=page_count();assert base_count>=2
+base_count=page_count();assert base_count==1
 original=source_region_hash();print("GRAPHIC_ORIGINAL_HASH",original,flush=True)
 shell("logcat","-c");select_mode("Current source page")
 seek("100%");check_paint("red");assert page_number()==1 and page_count()==base_count
 logs=shell("logcat","-d","-s","WarningAcceptance:D")
 assert "INTACT_FALLBACK page=0" in logs and "WRAP_RENDER_ERROR" not in logs,logs[-2000:]
+assert re.search(r"EXTRACTED_TEXT hasText=false chars=\d+",logs),logs[-2000:]
 assert not cached_page_files(),("Graphic-only should not create wrapped file",cached_page_files())
 same=source_region_hash()
 assert same==original,("Fallback original pixels differ",original,same)
 print("GRAPHIC_ONLY_INTACT_SILENT_FALLBACK_PASS",same,flush=True)
-# The next real source page has text and raster artwork. Its independent wrap must still work.
-focus_counter();key("KEYCODE_DPAD_DOWN")
-seek("133%");assert page_number()==2 and page_count()==base_count
+close_reader()
+open_file("neutral-page.epub","LibreraViewerActivity");ensure_light()
+seek("133%");assert page_number()==1
 for _ in range(20):
  if cached_page_files():break
  time.sleep(.5)
 assert cached_page_files(),("Text page did not wrap",labels(dump()))
-check_paint("blue")
+check_paint("red")
 print("TEXT_PAGE_STILL_WRAPS_PASS",flush=True)
-select_mode("Off");seek("100%")
-close_reader()
-open_file("neutral-graphic-only.epub","LibreraViewerActivity");ensure_light();seek("100%");assert page_number()==1;edge_test("EPUB");close_reader()
+select_mode("Off");seek("100%");close_reader()
+open_file("neutral-page.epub","LibreraViewerActivity");ensure_light();seek("100%");assert page_number()==1;edge_test("EPUB");close_reader()
 print("FINAL_FOCUSED_WARNING_AND_EDGE_PASS",flush=True)

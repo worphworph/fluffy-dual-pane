@@ -156,6 +156,12 @@ jobs:
           assert s.count(old)==1
           s=s.replace(old,'                    android.util.Log.d("WarningAcceptance","WRAP_RENDER_ERROR page=$page")\n'+old)
           p.write_text(s)
+          p=pathlib.Path("librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java")
+          s=p.read_text()
+          old="        String original=source.text(page);"
+          assert s.count(old)==1
+          s=s.replace(old,old+'\n        android.util.Log.d("WarningAcceptance","EXTRACTED_TEXT hasText="+LibreraPdfReflow.hasText(original)+" chars="+original.length());')
+          p.write_text(s)
           PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
