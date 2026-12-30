@@ -181,55 +181,89 @@ def cached_page_files():
 
 def close_reader():
  key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
-def edge_log(page,direction):
- logs=shell("logcat","-d","-s","EdgeAcceptance:D")
- matches=re.findall(r"ARRIVAL page=(\d+) delta=(-?\d+) y=(-?\d+) bound=(\d+) zoom=([0-9.]+)",logs)
- assert matches,("Missing edge arrival",logs[-2000:])
- p,d,y,b,z=matches[-1]
- assert int(p)==page and int(d)==direction and int(y)==int(b)*direction and abs(float(z)-2)<.01,matches[-1]
- print("ORIGINAL_PAGE_EDGE_ARRIVAL",matches[-1],flush=True)
-def edge_test(name):
- assert page_number()==1
- focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%");time.sleep(.5)
- shell("logcat","-c");shell("input","keyevent","KEYCODE_F9");time.sleep(3.0)
- assert page_number()==1,("Held key unexpectedly advanced page",labels(dump()))
- logs=shell("logcat","-d","-s","EdgeAcceptance:D")
- matches=re.findall(r"PAN_RELEASE y=(-?\d+) bound=(\d+)",logs)
- assert matches and int(matches[-1][0])==-int(matches[-1][1]),("Hold has not reached actual bottom",matches,logs[-1500:])
- key("KEYCODE_DPAD_DOWN");time.sleep(1.5);seek("200%");assert page_number()==2;edge_log(1,1)
- if name=="PDF":check_paint("blue")
- key("KEYCODE_DPAD_UP");time.sleep(1.5);seek("200%");assert page_number()==1;edge_log(0,-1)
- key("KEYCODE_DPAD_CENTER");seek("100%");key("KEYCODE_DPAD_DOWN");assert page_number()==2
- print("FIXED_ORIGINAL_EDGE_AND_HELD_GUARD_PASS",name,flush=True)
+
+def pid():
+ r=subprocess.run(ADB+["shell","pidof",PKG],capture_output=True,text=True,timeout=10)
+ return r.stdout.strip()
+def component_state():
+ status=shell("dumpsys","package",PKG)
+ section=None;indent=0
+ for line in status.splitlines():
+  name=line.strip();depth=len(line)-len(line.lstrip())
+  if name in ("enabledComponents:","disabledComponents:"):
+   section="enabled" if name=="enabledComponents:" else "disabled";indent=depth
+  elif section and name=="rikka.shizuku.ShizukuProvider":
+   return section
+  elif section and depth<=indent and name:
+   section=None
+ return "default"
+def wait_component(expected):
+ for _ in range(20):
+  got=component_state()
+  if got==expected:return
+  time.sleep(.35)
+ raise RuntimeError("Provider state expected "+expected+", got "+got)
+def check_wake(enabled):
+ shell("am","force-stop",PKG);time.sleep(.5);assert not pid(),"Force-stop did not stop package"
+ r=subprocess.run(ADB+["shell","content","call","--uri","content://"+PKG+".shizuku","--method","getBinder"],capture_output=True,text=True,timeout=20)
+ time.sleep(.8)
+ found=bool(pid())
+ print("EXTERNAL_CONTENT_PROVIDER_CALL",enabled,"pid",found,"exit",r.returncode,"output",(r.stdout+r.stderr)[:240].replace("\n"," "),flush=True)
+ assert found==enabled,("Provider wake did not match component state",enabled,found,r.stdout,r.stderr)
+def toggle_shizuku(expected):
+ manager_settings()
+ before=pid();assert before
+ tap("Enable Shizuku",scroll=True);wait_component(expected)
+ assert pid()==before,("Changing setting killed/replaced main process",before,pid())
+ key("KEYCODE_BACK")
+def open_normal():
+ open_file("neutral-shizuku-switch.txt","TextViewerActivity")
+ wait_activity("TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
+ print("ORDINARY_FILE_VIEW_PASS",flush=True)
+def tap_ci(*names,tries=7):
+ for _ in range(tries):
+  root=dump()
+  for n in root.iter("node"):
+   if any(x.casefold()==(n.get("text","") or n.get("content-desc","")).casefold() for x in names):tapnode(n);return
+  time.sleep(.4)
+ raise RuntimeError("Missing document-picker label "+str(names)+" "+str(labels(root)))
+def choose_saf():
+ manager_settings();toggle("Show in-app folder picker everywhere");key("KEYCODE_BACK")
+ tap_ci("More","More options");tap("Pick SAF Folder")
+ # Select internal Documents, not restricted root/Downloads. The picker may start in Downloads.
+ root=dump()
+ if not any((n.get("text","").casefold()=="documents") for n in root.iter("node")):
+  tap_ci("Show roots","Open navigation drawer","Show navigation drawer")
+  root=dump()
+  internal=next((n for n in root.iter("node") if any(k in (n.get("text","")+" "+n.get("content-desc","")).casefold() for k in ("internal storage","sdk_gphone","pixel","virtual"))),None)
+  assert internal is not None,("Internal storage selector missing",labels(root))
+  tapnode(internal)
+ tap_ci("Documents");tap_ci("FluffySwitchTest");tap_ci("Use this folder");tap_ci("Allow")
+ wait_activity("MainActivity")
+ seek("neutral-saf.txt")
+ tap("neutral-saf.txt");wait_activity("TextViewerActivity");key("KEYCODE_BACK");wait_activity("MainActivity")
+ print("ORDINARY_SAF_TREE_READ_PASS",flush=True)
 print("DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
 call("install","-r",str(APK),timeout=60)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
-shell("mkdir","-p","/sdcard/Download")
-for fname in ("neutral-page.epub","neutral-graphic-only.epub"):
- call("push",str(FIX/fname),"/sdcard/Download/"+fname)
-start();manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
-manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK");cold("ON");downloads()
-open_file("neutral-graphic-only.epub","LibreraViewerActivity");ensure_light();seek("100%");check_paint("red")
-base_count=page_count();assert base_count==1
-original=source_region_hash();print("GRAPHIC_ORIGINAL_HASH",original,flush=True)
-shell("logcat","-c");select_mode("Current source page")
-seek("100%");check_paint("red");assert page_number()==1 and page_count()==base_count
-logs=shell("logcat","-d","-s","WarningAcceptance:D")
-assert "INTACT_FALLBACK page=0" in logs and "WRAP_RENDER_ERROR" not in logs,logs[-2000:]
-assert re.search(r"EXTRACTED_TEXT hasText=false chars=\d+",logs),logs[-2000:]
-assert not cached_page_files(),("Graphic-only should not create wrapped file",cached_page_files())
-same=source_region_hash()
-assert same==original,("Fallback original pixels differ",original,same)
-print("GRAPHIC_ONLY_INTACT_SILENT_FALLBACK_PASS",same,flush=True)
-close_reader()
-open_file("neutral-page.epub","LibreraViewerActivity");ensure_light()
-seek("133%");assert page_number()==1
-for _ in range(20):
- if cached_page_files():break
- time.sleep(.5)
-assert cached_page_files(),("Text page did not wrap",labels(dump()))
-check_paint("red")
-print("TEXT_PAGE_STILL_WRAPS_PASS",flush=True)
-select_mode("Off");seek("100%");close_reader()
-open_file("neutral-page.epub","LibreraViewerActivity");ensure_light();seek("100%");assert page_number()==1;edge_test("EPUB");close_reader()
-print("FINAL_FOCUSED_WARNING_AND_EDGE_PASS",flush=True)
+shell("mkdir","-p","/sdcard/Download","/sdcard/Documents/FluffySwitchTest")
+FIX.mkdir(parents=True,exist_ok=True)
+(FIX/"neutral-shizuku-switch.txt").write_text("Neutral test data.\\n")
+call("push",str(FIX/"neutral-shizuku-switch.txt"),"/sdcard/Download/neutral-shizuku-switch.txt")
+call("push",str(FIX/"neutral-shizuku-switch.txt"),"/sdcard/Documents/FluffySwitchTest/neutral-saf.txt")
+start();wait_component("disabled")
+manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
+open_normal()
+check_wake(False)
+start();wait_component("disabled");toggle_shizuku("enabled")
+open_normal();check_wake(True)
+start();wait_component("enabled");toggle_shizuku("disabled")
+check_wake(False)
+start();wait_component("disabled");open_normal()
+print("SHIZUKU_SWITCH_MIGRATION_COMPONENT_AND_WAKE_PASS",flush=True)
+try:
+ choose_saf()
+except Exception as e:
+ print("SAF_UI_HARNESS_UNVERIFIED",str(e)[:1500],flush=True)
+ raise
+print("SHIZUKU_TARGETED_UI_PASS",flush=True)

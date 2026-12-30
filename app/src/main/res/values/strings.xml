@@ -193,7 +193,7 @@
     <string name="setting_enable_root">Enable Root access</string>
     <string name="setting_enable_root_desc">Browse and write to system folders using root shell</string>
     <string name="setting_enable_shizuku">Enable Shizuku</string>
-    <string name="setting_enable_shizuku_desc">Use Shizuku for shell commands and APK install</string>
+    <string name="setting_enable_shizuku_desc">Use Shizuku for shell commands and APK install. If unavailable after enabling, reopen Fluffy.</string>
     <string name="setting_remote_download">Download remote files before opening</string>
     <string name="setting_remote_download_desc">Stage remote files to local storage before opening them in other apps</string>
     <string name="setting_enable_trash">Enable Trash</string>
@@ -517,4 +517,5 @@
     <string name="librera_page_wrap_description">Wrap only the current source page and scroll it vertically. Original numbering, bookmarks and table of contents stay unchanged.</string>
     <string name="librera_page_wrap_fallback">Original layout: this page cannot be wrapped without losing content.</string>
     <string name="librera_scroll_speed">Scroll speed</string>
+    <string name="shizuku_disabled">Shizuku is disabled in Fluffy</string>
 </resources>

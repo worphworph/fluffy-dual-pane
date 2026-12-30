@@ -54,8 +54,6 @@ jobs:
           (cd "$RUNNER_TEMP/module-native"; sha256sum -c SHA256SUMS)
           mkdir -p librera-engine/src/main/jniLibs
           cp -a "$RUNNER_TEMP/module-native/x86_64" librera-engine/src/main/jniLibs/
-          python3 test-fixtures/classic-librera-module-runtime/prepare_reflow.py
-          python3 test-fixtures/classic-librera-module-runtime/prepare_pan.py
       - uses: actions/cache/save@v4
         if: steps.native-cache.outputs.cache-hit != 'true'
         with:
@@ -105,64 +103,6 @@ jobs:
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
           timeout 10 adb -s emulator-5554 shell wm size 1920x1080
           timeout 10 adb -s emulator-5554 shell wm density 320
-      - name: Focused original edge and PAGE gate unit regression
-        run: ./gradlew --build-cache :app:testDebugUnitTest -PtargetAbi=x86_64 -PincludeUniversalApk=false -PlibreraNativeDir="$RUNNER_TEMP/module-native" --tests app.fluffy.ui.viewers.LibreraPanTargetTest
-      - name: Instrument only neutral page-edge acceptance
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraViewerActivity.kt")
-          s=p.read_text()
-          old="    override fun dispatchKeyEvent(event: KeyEvent): Boolean =\n        if (oledKeyHandler?.invoke(event) == true) true else super.dispatchKeyEvent(event)"
-          new="""    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-              if(event.keyCode==KeyEvent.KEYCODE_F9) {
-                  if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
-                      val down=android.os.SystemClock.uptimeMillis()
-                      val h=android.os.Handler(android.os.Looper.getMainLooper())
-                      fun send(action:Int,repeat:Int){
-                          dispatchKeyEvent(KeyEvent(down,android.os.SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_DPAD_DOWN,repeat,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_DPAD))
-                      }
-                      send(KeyEvent.ACTION_DOWN,0)
-                      var delay=300L
-                      var repeat=1
-                      while(delay<2500){val r=repeat++;h.postDelayed({send(KeyEvent.ACTION_DOWN,r)},delay);delay+=75}
-                      h.postDelayed({send(KeyEvent.ACTION_UP,0)},2500L)
-                  }
-                  return true
-              }
-              return if(oledKeyHandler?.invoke(event)==true) true else super.dispatchKeyEvent(event)
-          }"""
-          assert s.count(old)==1
-          p.write_text(s.replace(old,new))
-          s=p.read_text()
-          old="                            releasePan = { dx,dy -> panMotion.release(dx,dy) }"
-          assert s.count(old)==1
-          s=s.replace(old,'''
-                            releasePan = { dx,dy ->
-                                android.util.Log.d("EdgeAcceptance","PAN_RELEASE y=${offsetAnim.value.y.roundToInt()} bound=${LibreraPanBounds.from(pageFitWidth,pageFitHeight,vw,vh,scaleAnim.value).y}")
-                                panMotion.release(dx,dy)
-                            }''')
-          old="                                offsetAnim.snapTo(Offset(0f,LibreraFixedPaging.entryY(bounds,destination.second).toFloat()))"
-          assert s.count(old)==1
-          s=s.replace(old,old+'\n                                android.util.Log.d("EdgeAcceptance","ARRIVAL page=$page delta=${destination.second} y=${offsetAnim.value.y.roundToInt()} bound=${bounds.y} zoom=${scaleAnim.value}")')
-          p.write_text(s)
-          p=pathlib.Path("app/src/main/java/app/fluffy/ui/viewers/LibreraPageWrapFeature.kt")
-          s=p.read_text()
-          assert "librera_page_wrap_fallback" not in s
-          old="            info=doc.preparePageWrap(page,textSize,dw,dh)"
-          assert s.count(old)==1
-          s=s.replace(old,old+'\n            if(info==null)android.util.Log.d("WarningAcceptance","INTACT_FALLBACK page=$page")')
-          old="                    Toast.makeText(context,R.string.librera_reflow_failed,Toast.LENGTH_SHORT).show()"
-          assert s.count(old)==1
-          s=s.replace(old,'                    android.util.Log.d("WarningAcceptance","WRAP_RENDER_ERROR page=$page")\n'+old)
-          p.write_text(s)
-          p=pathlib.Path("librera-engine/src/main/java/app/fluffy/librera/engine/LibreraPageReflow.java")
-          s=p.read_text()
-          old="        String original=source.text(page);"
-          assert s.count(old)==1
-          s=s.replace(old,old+'\n        android.util.Log.d("WarningAcceptance","EXTRACTED_TEXT hasText="+LibreraPdfReflow.hasText(original)+" chars="+original.length());')
-          p.write_text(s)
-          PY
       - name: Assemble only debug test candidate and exercise actual manager path
         run: |
           set -euo pipefail
@@ -173,4 +113,4 @@ jobs:
           python3 test-fixtures/classic-librera-module-runtime/fluffy_ui_smoke.py "$apk"
       - name: Final neutral diagnostic
         if: always()
-        run: timeout 10 adb -s emulator-5554 logcat -d -s EdgeAcceptance:D WarningAcceptance:D AndroidRuntime:E || true
+        run: timeout 10 adb -s emulator-5554 logcat -d -s ShizukuProvider:D ShizukuComponent:D AndroidRuntime:E || true

@@ -55,12 +55,3 @@ with zipfile.ZipFile(p/"neutral-page.epub","w") as z:
   body=f'<h1>NEUTRAL {word} CHAPTER</h1><p><img src="{color}.png" alt="Neutral marker" width="100" height="100"/></p>'
   body+="".join(f"<p>{word} ANCHOR {i:03d}. Original readable words for a page wrapping test. Each source page preserves content and numbering.</p>" for i in range(36))
   z.writestr(fn+".xhtml",'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Neutral</title></head><body>'+body+'</body></html>')
-
-# A genuinely isolated raster-only EPUB: one spine resource, no title/header/body text,
-# no following chapter for the native paginator to coalesce.
-with zipfile.ZipFile(p/"neutral-graphic-only.epub","w") as z:
- z.writestr("mimetype","application/epub+zip",compress_type=zipfile.ZIP_STORED)
- z.writestr("META-INF/container.xml",'<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
- z.writestr("book.opf",'<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">neutral-image-only</dc:identifier><dc:title>Neutral image fixture</dc:title><dc:language>en</dc:language></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="red" href="red.png" media-type="image/png"/></manifest><spine><itemref idref="one"/></spine></package>')
- z.writestr("one.xhtml",'<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><div><img src="red.png" alt="" width="100" height="100"/></div></body></html>')
- z.writestr("red.png",png_rgb((220,0,0)))
