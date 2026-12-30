@@ -351,7 +351,7 @@ fun FileListRow(
                             if (event.type == KeyEventType.KeyDown) {
                                 topEdgePress.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
                             } else if (event.type == KeyEventType.KeyUp && topEdgePress.up(
-                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled, key.eventTime)) {
                                 onTopEdgeUp?.invoke()
                             }
                             true

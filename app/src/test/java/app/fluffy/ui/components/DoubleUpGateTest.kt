@@ -21,6 +21,20 @@ class DoubleUpGateTest {
         }
     }
 
+    @Test fun intervalMeasuredBetweenCompletedClicksAndBoundedAt500ms() {
+        for (gap in listOf(499L, 500L, 501L)) {
+            val gate = DoubleUpGate()
+            gate.down("tile", up, 100, 1, 0)
+            assertFalse(gate.up("tile", up, 100, 1, false, 120))
+            gate.down("tile", up, 120 + gap - 20, 1, 0)
+            val result = gate.up("tile", up, 120 + gap - 20, 1, false, 120 + gap)
+            if (gap <= 500) assertTrue(result) else {
+                assertFalse(result)
+                assertTrue(gate.tap("tile", 120 + gap + 100))
+            }
+        }
+    }
+
     @Test fun heldKeyCannotArmOrTrigger() {
         val gate = DoubleUpGate()
         gate.down("tile", up, 100, 1, 0)
