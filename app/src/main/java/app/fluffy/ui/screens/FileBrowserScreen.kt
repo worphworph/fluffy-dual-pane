@@ -161,6 +161,7 @@ import app.fluffy.ui.components.FileGridItem
 import app.fluffy.ui.components.FileListRow
 import app.fluffy.ui.components.DialogCloseButton
 import app.fluffy.ui.components.DpadReleaseGate
+import app.fluffy.ui.components.DoubleUpGate
 import app.fluffy.ui.components.ItemPropertiesDialog
 import app.fluffy.ui.components.RowModel
 import app.fluffy.ui.components.PaneRole
@@ -427,6 +428,11 @@ fun FileBrowserScreen(
     var requestTopBar by remember { mutableStateOf(false) }
     val localOverflowFocus = remember { FocusRequester() }
     val overflowFocus = toolbarLastFocus ?: localOverflowFocus
+    fun openToolbarFrom(origin: FocusRequester?) {
+        topBarReturnFocus = origin
+        onToolbarSessionChanged(true)
+        requestTopBar = true
+    }
     LaunchedEffect(requestTopBar) {
         if (requestTopBar) {
             runCatching { overflowFocus.requestFocus() }
@@ -1236,6 +1242,7 @@ fun FileBrowserScreen(
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
                     onRowFocused = { lastListFocus = entryFocus; if (toolbarSessionOpen) onToolbarSessionChanged(false) },
+                    onTopEdgeUp = { openToolbarFrom(entryFocus) },
                     blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
                         isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
                         isShellDir -> shellRows.firstOrNull()?.uri
@@ -1264,9 +1271,10 @@ fun FileBrowserScreen(
         var navigationLongTriggered by remember { mutableStateOf(false) }
         val paneSwitchPress = remember { DpadReleaseGate() }
         val navigationOnly = currentLocation is BrowseLocation.QuickAccess || visibleCount == 0
+        val emptyTopEdge = remember(currentDirKey, visibleCount == 0) { DoubleUpGate() }
         val contentFocusModifier = if (paneContentFocus != null) {
             Modifier.focusRequester(paneContentFocus)
-                .onFocusChanged { if (!it.hasFocus) paneSwitchPress.clear() }
+                .onFocusChanged { if (!it.hasFocus) { paneSwitchPress.clear(); emptyTopEdge.clear() } }
                 .focusRestorer().focusGroup()
                 .onPreviewKeyEvent { event ->
                     val switch = currentLocation !is BrowseLocation.QuickAccess &&
@@ -1275,7 +1283,19 @@ fun FileBrowserScreen(
                     val key = event.nativeKeyEvent
                     val center = key.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
                         key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                    if (event.type == KeyEventType.KeyDown && event.key != Key.DirectionUp) emptyTopEdge.clear()
                     when {
+                        paneRole != PaneRole.SINGLE && currentLocation !is BrowseLocation.QuickAccess &&
+                            visibleCount == 0 && !state.isLoading && event.key == Key.DirectionUp -> {
+                            val owner = paneRole.name
+                            if (event.type == KeyEventType.KeyDown) {
+                                emptyTopEdge.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
+                            } else if (event.type == KeyEventType.KeyUp && emptyTopEdge.up(
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                openToolbarFrom(paneContentFocus)
+                            }
+                            true
+                        }
                         switch -> {
                             val owner = paneRole.name
                             if (event.type == KeyEventType.KeyDown) {
@@ -1332,6 +1352,7 @@ fun FileBrowserScreen(
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
                     onTileFocused = { focusedQuickTile = it },
+                    onTopEdgeUp = ::openToolbarFrom,
                     onTileActivated = ::moveQuickTile,
                     onItemClick = onQuickAccessClick,
                     onBookmarkClick = onBookmarkClick,
@@ -2134,6 +2155,7 @@ private fun QuickAccessView(
     onItemClick: (QuickAccessItem) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
     onTileFocused: (QuickTileTarget) -> Unit = {},
+    onTopEdgeUp: (FocusRequester) -> Unit = {},
     onTileActivated: (QuickTileTarget) -> Boolean = { false },
     onRequestPermission: () -> Unit,
     hasPermission: Boolean,
@@ -2178,6 +2200,19 @@ private fun QuickAccessView(
         val allKeys = topKeys + headerKey + bookmarkKeys
         val requesters = remember { mutableMapOf<String, FocusRequester>() }
         val paneSwitchPress = remember { DpadReleaseGate() }
+        val topEdgePress = remember(topKeys, bookmarkKeys, movingTile?.key) { DoubleUpGate() }
+        val emptyFocus = remember { FocusRequester() }
+
+        fun topEdgeKey(event: androidx.compose.ui.input.key.KeyEvent, owner: String, focus: FocusRequester): Boolean {
+            val native = event.nativeKeyEvent
+            if (event.type == KeyEventType.KeyDown) {
+                topEdgePress.down(owner, native.keyCode, native.downTime, native.deviceId, native.repeatCount)
+            } else if (event.type == KeyEventType.KeyUp && topEdgePress.up(
+                    owner, native.keyCode, native.downTime, native.deviceId, native.isCanceled)) {
+                onTopEdgeUp(focus)
+            }
+            return true
+        }
 
         fun focusTile(key: String) {
             val requester = requesters.getOrPut(key) { FocusRequester() }
@@ -2221,13 +2256,22 @@ private fun QuickAccessView(
             .focusRequester(requesters.getOrPut(key) { FocusRequester() })
             .onFocusChanged {
                 if (it.isFocused) byKey[key]?.let(onTileFocused)
-                else paneSwitchPress.cancel(key)
+                else { paneSwitchPress.cancel(key); topEdgePress.cancel(key) }
             }
             .onPreviewKeyEvent { event ->
                 val direction = event.key
+                val native = event.nativeKeyEvent
+                val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
+                val inTop = key in topKeys
+                val group = if (inTop) topKeys else bookmarkKeys
+                val index = group.indexOf(key)
+                if (paneRole != PaneRole.SINGLE && movingTile == null && direction == Key.DirectionUp &&
+                    index in 0 until columns && (inTop || topKeys.isEmpty())) {
+                    return@onPreviewKeyEvent topEdgeKey(event, key, requesters.getValue(key))
+                }
+                if (event.type == KeyEventType.KeyDown) topEdgePress.clear()
                 if (direction != Key.DirectionLeft && direction != Key.DirectionRight &&
                     direction != Key.DirectionUp && direction != Key.DirectionDown) return@onPreviewKeyEvent false
-                val native = event.nativeKeyEvent
                 if (event.type == KeyEventType.KeyUp) {
                     // Hand off focus only after the entire crossing press is consumed here.
                     if (paneSwitchPress.up(key, native.keyCode, native.downTime, native.deviceId, native.isCanceled)) {
@@ -2241,10 +2285,6 @@ private fun QuickAccessView(
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
                 if (native.repeatCount == 0) paneSwitchPress.clear()
-                val columns = quickGridState.layoutInfo.maxSpan.coerceAtLeast(1)
-                val inTop = key in topKeys
-                val group = if (inTop) topKeys else bookmarkKeys
-                val index = group.indexOf(key)
                 if (index < 0) return@onPreviewKeyEvent true
                 val column = index % columns
                 val row = index / columns
@@ -2330,6 +2370,17 @@ private fun QuickAccessView(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)
+                        .then(if (paneRole != PaneRole.SINGLE && topKeys.isEmpty() && bookmarkKeys.isEmpty()) {
+                            Modifier.focusRequester(emptyFocus)
+                                .onFocusChanged { if (!it.hasFocus) topEdgePress.clear() }
+                                .onPreviewKeyEvent { event ->
+                                    if (event.key == Key.DirectionUp) topEdgeKey(event, headerKey, emptyFocus)
+                                    else {
+                                        if (event.type == KeyEventType.KeyDown) topEdgePress.clear()
+                                        false
+                                    }
+                                }.focusable()
+                        } else Modifier)
                 )
             }
             items(bookmarkKeys, key = { it }) { key ->

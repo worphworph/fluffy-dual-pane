@@ -291,6 +291,7 @@ fun FileListRow(
     rowFocusRequester: FocusRequester? = null,
     onRowFocused: () -> Unit = {},
     blockUp: Boolean = false,
+    onTopEdgeUp: (() -> Unit)? = null,
     blockDown: Boolean = false,
 ) {
     val ctx = LocalContext.current
@@ -320,6 +321,7 @@ fun FileListRow(
     val isDual = paneRole != PaneRole.SINGLE
     var rowFocused by remember { mutableStateOf(false) }
     val horizontalPress = remember(model.uri) { DpadReleaseGate() }
+    val topEdgePress = remember(model.uri, blockUp) { DoubleUpGate() }
     val rowInteraction = remember { MutableInteractionSource() }
     val rowSelected = paneRole != PaneRole.SINGLE && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
@@ -335,15 +337,26 @@ fun FileListRow(
                 .fillMaxWidth()
                 .onFocusChanged {
                     rowFocused = it.hasFocus
-                    if (!it.hasFocus) horizontalPress.clear()
+                    if (!it.hasFocus) { horizontalPress.clear(); topEdgePress.clear() }
                 }
                 .focusGroup()
                 .focusProperties { canFocus = false }
                 .onPreviewKeyEvent { event ->
                     val key = event.nativeKeyEvent
                     val center = key.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    if (event.type == KeyEventType.KeyDown && event.key != Key.DirectionUp) topEdgePress.clear()
                     when {
-                        (blockUp && event.key == Key.DirectionUp) || (blockDown && event.key == Key.DirectionDown) -> true
+                        blockUp && event.key == Key.DirectionUp -> {
+                            val owner = model.uri.toString()
+                            if (event.type == KeyEventType.KeyDown) {
+                                topEdgePress.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
+                            } else if (event.type == KeyEventType.KeyUp && topEdgePress.up(
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                onTopEdgeUp?.invoke()
+                            }
+                            true
+                        }
+                        blockDown && event.key == Key.DirectionDown -> true
                         onContextMenu != null && center -> {
                             if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
                                 holdJob?.cancel()
