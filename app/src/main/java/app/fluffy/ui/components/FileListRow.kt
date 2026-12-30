@@ -286,6 +286,7 @@ fun FileListRow(
     onClick: (() -> Unit)? = null,
     onExtractHere: (() -> Unit)? = null,
     paneRole: PaneRole = PaneRole.SINGLE,
+    singleRemoteList: Boolean = false,
     onSwitchPane: () -> Unit = {},
     onContextMenu: (() -> Unit)? = null,
     rowFocusRequester: FocusRequester? = null,
@@ -319,11 +320,12 @@ fun FileListRow(
     var holdJob by remember { mutableStateOf<Job?>(null) }
     var longTriggered by remember { mutableStateOf(false) }
     val isDual = paneRole != PaneRole.SINGLE
+    val remoteRow = isDual || singleRemoteList
     var rowFocused by remember { mutableStateOf(false) }
     val horizontalPress = remember(model.uri) { DpadReleaseGate() }
     val topEdgePress = remember(model.uri, blockUp) { DoubleUpGate() }
     val rowInteraction = remember { MutableInteractionSource() }
-    val rowSelected = paneRole != PaneRole.SINGLE && selected
+    val rowSelected = remoteRow && selected
     val selectionGreen = lerp(colorScheme.primaryContainer, colorScheme.primary, 0.28f)
     val rowBackground = when {
         rowSelected && rowFocused -> lerp(selectionGreen, colorScheme.onSurface, 0.18f)
@@ -374,7 +376,7 @@ fun FileListRow(
                             }
                             true
                         }
-                        (paneRole == PaneRole.SOURCE && event.key == Key.DirectionLeft) ||
+                        ((paneRole == PaneRole.SOURCE || singleRemoteList) && event.key == Key.DirectionLeft) ||
                             (paneRole == PaneRole.TARGET && event.key == Key.DirectionRight) -> {
                             val owner = model.uri.toString()
                             if (event.type == KeyEventType.KeyDown) {
@@ -399,12 +401,12 @@ fun FileListRow(
                         else -> false
                     }
                 }
-                .then(if (isDual) Modifier
+                .then(if (remoteRow) Modifier
                     .padding(horizontal = 1.dp, vertical = 1.dp)
                     .background(rowBackground, RoundedCornerShape(6.dp))
                     .semantics { this.selected = selected }
                 else Modifier)
-                .padding(horizontal = if (isDual) 14.dp else 12.dp, vertical = 12.dp),
+                .padding(horizontal = if (remoteRow) 14.dp else 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -415,12 +417,12 @@ fun FileListRow(
                     .onFocusChanged { if (it.isFocused) onRowFocused() }
                     .focusable()
                     .semantics { role = Role.Button }
-                    .then(if (isDual) Modifier.clickable(interactionSource = rowInteraction, indication = null, onClick = ::openItem)
+                    .then(if (remoteRow) Modifier.clickable(interactionSource = rowInteraction, indication = null, onClick = ::openItem)
                         else Modifier.clickable { openItem() })
                     .focusProperties {
                         if (blockUp) up = FocusRequester.Cancel
                         if (blockDown) down = FocusRequester.Cancel
-                        if (paneRole == PaneRole.SINGLE) {
+                        if (!remoteRow) {
                             right = if (model.isArchive && onExtractHere != null) rightFR else cbFR
                         }
                     },
@@ -463,7 +465,7 @@ fun FileListRow(
                 }
             }
 
-            if (paneRole == PaneRole.SINGLE && model.isArchive && onExtractHere != null) {
+            if (!remoteRow && model.isArchive && onExtractHere != null) {
                 IconButton(
                     onClick = onExtractHere,
                     modifier = Modifier
@@ -479,7 +481,7 @@ fun FileListRow(
                 }
             }
 
-            if (paneRole == PaneRole.SINGLE) {
+            if (!remoteRow) {
                 Checkbox(
                     checked = selected,
                     onCheckedChange = { onToggleSelect(it) },

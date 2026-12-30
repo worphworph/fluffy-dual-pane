@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -233,6 +234,10 @@ fun FileBrowserScreen(
     onDeleteSelected: (List<Uri>) -> Unit = {},
     onShareSelected: (List<Uri>) -> Unit = {},
     onPasteClipboard: (String) -> Unit = {},
+    singleRemote: Boolean = false,
+    onStageFileClipboard: (List<Uri>, Uri, Boolean) -> Unit = { _, _, _ -> },
+    canPasteFiles: Boolean = false,
+    onPasteFiles: (Uri) -> Unit = {},
     onRenameOne: (Uri, String, String) -> Unit = { _, _, _ -> },
     onCreate7z: (List<Uri>, String, String?, Uri?, Boolean) -> Unit = { _, _, _, _, _ -> },
     onOpenFile: (File) -> Unit = {},
@@ -281,6 +286,11 @@ fun FileBrowserScreen(
     val safIo: app.fluffy.io.SafIo = koinInject()
 
     val currentLocation = state.currentLocation
+    val singleRemoteList = singleRemote && paneRole == PaneRole.SINGLE && viewMode != 1 &&
+        !isPickerMode && !pickFolderMode && !isTreePickMode && !isCreateDocumentMode
+    val singleRemoteQa = singleRemote && paneRole == PaneRole.SINGLE && currentLocation is BrowseLocation.QuickAccess &&
+        !isPickerMode && !pickFolderMode && !isTreePickMode && !isCreateDocumentMode
+    val remoteList = paneRole != PaneRole.SINGLE || singleRemoteList
     val canUp = state.stack.size > 1
     val canGoBack = currentLocation != null && currentLocation !is BrowseLocation.QuickAccess
 
@@ -299,6 +309,7 @@ fun FileBrowserScreen(
     var shortcutOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "shortcut_order")) }
     var bookmarkOrder by remember { mutableStateOf(readQuickOrder(quickPrefs, "bookmark_order")) }
     var focusedQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
+    var focusedQuickRequester by remember { mutableStateOf<FocusRequester?>(null) }
     var movingQuickTile by remember { mutableStateOf<QuickTileTarget?>(null) }
     var quickMovePreview by remember { mutableStateOf<List<String>?>(null) }
     var removeBookmarkTarget by remember { mutableStateOf<Bookmark?>(null) }
@@ -478,7 +489,7 @@ fun FileBrowserScreen(
     var backFromDirKey by remember { mutableStateOf<String?>(null) }
     var backFocusReady by remember { mutableStateOf(false) }
     fun goBackWithFocus() {
-        if (paneRole != PaneRole.SINGLE) {
+        if (remoteList) {
             backFocusUri = currentDirUri
             backFromDirKey = currentDirKey
             backFocusReady = false
@@ -651,7 +662,7 @@ fun FileBrowserScreen(
                 TopAppBar(
                     modifier = Modifier.onPreviewKeyEvent { event ->
                         val returnFocus = topBarReturnFocus ?: lastListFocus ?: paneContentFocus
-                        if (paneRole != PaneRole.SINGLE && toolbarSessionOpen && event.key == Key.DirectionDown) {
+                        if ((remoteList || singleRemoteQa) && toolbarSessionOpen && event.key == Key.DirectionDown) {
                             if (event.type == KeyEventType.KeyUp) {
                                 topBarReturnFocus = null
                                 onToolbarSessionChanged(false)
@@ -753,6 +764,13 @@ fun FileBrowserScreen(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 onDismissRequest = { overflowMenuExpanded = false }
                             ) {
+                                if (singleRemoteList && currentDirUri != null && canPasteFiles) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.paste)) },
+                                        leadingIcon = { Icon(Icons.Default.ContentPaste, null) },
+                                        onClick = { overflowMenuExpanded = false; onPasteFiles(currentDirUri) }
+                                    )
+                                }
                                 if (paneRole == PaneRole.SINGLE && selectionAllowed && currentLocation !is BrowseLocation.QuickAccess && totalItems > 0 && !pickFolderMode) {
                                     DropdownMenuItem(
                                         text = {
@@ -1025,7 +1043,7 @@ fun FileBrowserScreen(
                                     }
                                 }
 
-                                if (paneRole == PaneRole.SINGLE) Row(
+                                if (paneRole == PaneRole.SINGLE && !singleRemoteList) Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
@@ -1239,23 +1257,24 @@ fun FileBrowserScreen(
                     onClick = onClick,
                     onExtractHere = onExtractHere,
                     paneRole = paneRole,
+                    singleRemoteList = singleRemoteList,
                     onSwitchPane = onSwitchPane,
                     rowFocusRequester = entryFocus,
                     onRowFocused = { lastListFocus = entryFocus; if (toolbarSessionOpen) onToolbarSessionChanged(false) },
                     onTopEdgeUp = { openToolbarFrom(entryFocus) },
-                    blockUp = paneRole != PaneRole.SINGLE && model.uri == when {
+                    blockUp = remoteList && model.uri == when {
                         isFileSystemDir -> fileRows.firstOrNull()?.let(Uri::fromFile)
                         isShellDir -> shellRows.firstOrNull()?.uri
                         else -> docRows.firstOrNull()?.uri
                     },
-                    blockDown = paneRole != PaneRole.SINGLE && model.uri == when {
+                    blockDown = remoteList && model.uri == when {
                         isFileSystemDir -> fileRows.lastOrNull()?.let(Uri::fromFile)
                         isShellDir -> shellRows.lastOrNull()?.uri
                         else -> docRows.lastOrNull()?.uri
                     },
-                    onContextMenu = if (paneRole == PaneRole.SINGLE) null else {
+                    onContextMenu = if (!remoteList) null else {
                         {
-                            contextTargets = if (paneRole != PaneRole.SINGLE && anySelected)
+                            contextTargets = if (anySelected)
                                 state.selectedItems.toList() + selectedFiles.map { Uri.fromFile(it) }
                             else listOf(model.uri)
                             contextName = model.name
@@ -1272,8 +1291,9 @@ fun FileBrowserScreen(
         val paneSwitchPress = remember { DpadReleaseGate() }
         val navigationOnly = currentLocation is BrowseLocation.QuickAccess || visibleCount == 0
         val emptyTopEdge = remember(currentDirKey, visibleCount == 0) { DoubleUpGate() }
-        val contentFocusModifier = if (paneContentFocus != null) {
-            Modifier.focusRequester(paneContentFocus)
+        val singleEmptyFocus = remember(currentDirKey) { FocusRequester() }
+        val contentFocusModifier = if (paneContentFocus != null || singleRemoteQa || singleRemoteList) {
+            (if (paneContentFocus != null) Modifier.focusRequester(paneContentFocus) else Modifier)
                 .onFocusChanged { if (!it.hasFocus) { paneSwitchPress.clear(); emptyTopEdge.clear() } }
                 .focusRestorer().focusGroup()
                 .onPreviewKeyEvent { event ->
@@ -1285,14 +1305,14 @@ fun FileBrowserScreen(
                         key.keyCode == android.view.KeyEvent.KEYCODE_ENTER || key.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
                     if (event.type == KeyEventType.KeyDown && event.key != Key.DirectionUp) emptyTopEdge.clear()
                     when {
-                        paneRole != PaneRole.SINGLE && currentLocation !is BrowseLocation.QuickAccess &&
+                        remoteList && currentLocation !is BrowseLocation.QuickAccess &&
                             visibleCount == 0 && !state.isLoading && event.key == Key.DirectionUp -> {
                             val owner = paneRole.name
                             if (event.type == KeyEventType.KeyDown) {
                                 emptyTopEdge.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
                             } else if (event.type == KeyEventType.KeyUp && emptyTopEdge.up(
                                     owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled, key.eventTime)) {
-                                openToolbarFrom(paneContentFocus)
+                                openToolbarFrom(paneContentFocus ?: singleEmptyFocus)
                             }
                             true
                         }
@@ -1315,7 +1335,7 @@ fun FileBrowserScreen(
                                     navigationLongTriggered = true
                                     contextTargets = emptyList()
                                     contextName = ""
-                                    contextOriginFocus = paneContentFocus
+                                    contextOriginFocus = paneContentFocus ?: if (currentLocation is BrowseLocation.QuickAccess) focusedQuickRequester else singleEmptyFocus
                                     showFileContext = true
                                 }
                                 false
@@ -1351,7 +1371,8 @@ fun FileBrowserScreen(
                     onPreviewOrder = { quickMovePreview = it },
                     paneRole = paneRole,
                     onSwitchPane = onSwitchPane,
-                    onTileFocused = { focusedQuickTile = it },
+                    singleRemote = singleRemoteQa,
+                    onTileFocused = { tile, requester -> focusedQuickTile = tile; focusedQuickRequester = requester },
                     onTopEdgeUp = ::openToolbarFrom,
                     onTileActivated = ::moveQuickTile,
                     onItemClick = onQuickAccessClick,
@@ -1364,9 +1385,9 @@ fun FileBrowserScreen(
             }
 
             is BrowseLocation.FileSystem, is BrowseLocation.SAF -> {
-                if (isEmptyFolder && paneRole != PaneRole.SINGLE) {
+                if (isEmptyFolder && remoteList) {
                     Box(Modifier.fillMaxSize().padding(it).then(contentFocusModifier), contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxSize().focusable(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().then(if(singleRemoteList) Modifier.focusRequester(singleEmptyFocus) else Modifier).focusable(), contentAlignment = Alignment.Center) {
                             Text(stringResource(R.string.no_visible_files), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -1384,7 +1405,8 @@ fun FileBrowserScreen(
                     NoSearchResultsView(
                         pv = it,
                         onClear = { searchQuery = "" },
-                        panelModifier = contentFocusModifier
+                        panelModifier = contentFocusModifier,
+                        returnFocus = if (singleRemoteList) singleEmptyFocus else null
                     )
                 } else {
                     val listMod = Modifier
@@ -1403,7 +1425,7 @@ fun FileBrowserScreen(
                         FileBrowserEntry(
                             model = model,
                             selected = isSelected,
-                            hasSelection = paneRole == PaneRole.SINGLE && !pickFolderMode && anySelected,
+                            hasSelection = paneRole == PaneRole.SINGLE && !singleRemoteList && !pickFolderMode && anySelected,
                             onToggleSelect = { toggled ->
                                 if (pickFolderMode || !selectionAllowed) return@FileBrowserEntry
                                 if (file != null) {
@@ -1484,7 +1506,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
+                                contentPadding = if (!remoteList) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(fileRows, key = { f -> f.absolutePath }) { file ->
@@ -1510,7 +1532,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
+                                contentPadding = if (!remoteList) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(shellRows, key = { e -> e.uri.toString() }) { entry ->
@@ -1536,7 +1558,7 @@ fun FileBrowserScreen(
                             LazyColumn(
                                 state = listState,
                                 modifier = listMod,
-                                contentPadding = if (paneRole == PaneRole.SINGLE) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
+                                contentPadding = if (!remoteList) PaddingValues(8.dp) else PaddingValues(horizontal = 3.dp, vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(docRows, key = { df -> df.uri.toString() }) { df ->
@@ -1618,20 +1640,31 @@ fun FileBrowserScreen(
                 }
             }
             if (targets.isNotEmpty()) {
-            if (paneRole != PaneRole.SINGLE) {
+            if (remoteList) {
                 if (!allSelected && totalItems > 0)
                     add(Triple(Icons.Filled.Checklist, context.getString(R.string.select_all), { closeContext(); toggleSelectAll() }))
-                if (anySelected)
+                if (paneRole != PaneRole.SINGLE && anySelected)
                     add(Triple(Icons.Filled.Close, context.getString(R.string.deselect_all), { closeContext(); clearSelection() }))
-                add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.copy_to_other_pane), { closeContext(); onCopySelected(targets) }))
-                add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.move_to_other_pane), { closeContext(); onMoveSelected(targets); clearSelection() }))
+                if (singleRemoteList) {
+                    currentDirUri?.let { origin ->
+                        add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.file_clipboard_copy), {
+                            closeContext(); onStageFileClipboard(targets, origin, false); clearSelection()
+                        }))
+                        add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.file_clipboard_cut), {
+                            closeContext(); onStageFileClipboard(targets, origin, true); clearSelection()
+                        }))
+                    }
+                } else {
+                    add(Triple(Icons.Filled.ContentCopy, context.getString(R.string.copy_to_other_pane), { closeContext(); onCopySelected(targets) }))
+                    add(Triple(Icons.AutoMirrored.Filled.DriveFileMove, context.getString(R.string.move_to_other_pane), { closeContext(); onMoveSelected(targets); clearSelection() }))
+                }
                 add(Triple(Icons.Filled.FolderZip, context.getString(R.string.archive_action), { chooseArchiveFormat = true }))
                 add(Triple(Icons.Filled.Share, context.getString(R.string.share), { closeContext(); onShareSelected(targets) }))
-                if (trashEnabled) add(Triple(Icons.Filled.Delete, context.getString(R.string.move_to_trash), { closeContext(); onTrashSelected(targets); clearSelection() }))
+                if (paneRole != PaneRole.SINGLE && trashEnabled) add(Triple(Icons.Filled.Delete, context.getString(R.string.move_to_trash), { closeContext(); onTrashSelected(targets); clearSelection() }))
             }
             add(Triple(Icons.Filled.Info, context.getString(R.string.info), { closeContext(); propertiesUris = targets; showPropertiesDialog = true }))
             if (targets.size == 1) {
-                if (paneRole != PaneRole.SINGLE) {
+                if (remoteList) {
                     add(Triple(Icons.Filled.Edit, context.getString(R.string.rename), {
                         val target = targets.single()
                         val name = getNameForUri(target, currentLocation, state) ?: contextName
@@ -1643,13 +1676,13 @@ fun FileBrowserScreen(
                         renameTextFieldValue = TextFieldValue(text = name, selection = TextRange(0, baseLen))
                         showRenameDialog = true
                     }))
-                    if (FileSystemAccess.isArchiveFile(contextName) && currentDirUri != null) {
+                    if (paneRole != PaneRole.SINGLE && FileSystemAccess.isArchiveFile(contextName) && currentDirUri != null) {
                         add(Triple(Icons.Filled.Archive, context.getString(R.string.extract_here), { closeContext(); onExtractArchive(targets.single(), currentDirUri) }))
                     }
                 }
                 add(Triple(Icons.Filled.OpenWith, context.getString(R.string.open_with), { closeContext(); onOpenWith(targets.single(), "") }))
             }
-            if (paneRole != PaneRole.SINGLE) add(Triple(Icons.Filled.Delete, context.getString(R.string.delete), {
+            if (remoteList) add(Triple(Icons.Filled.Delete, context.getString(R.string.delete), {
                 closeContext()
                 contextDeleteTargets = targets
             }))
@@ -2151,10 +2184,11 @@ private fun QuickAccessView(
     previewOrder: List<String>? = null,
     onPreviewOrder: (List<String>) -> Unit = {},
     paneRole: PaneRole = PaneRole.SINGLE,
+    singleRemote: Boolean = false,
     onSwitchPane: () -> Unit = {},
     onItemClick: (QuickAccessItem) -> Unit,
     onBookmarkClick: (Bookmark) -> Unit,
-    onTileFocused: (QuickTileTarget) -> Unit = {},
+    onTileFocused: (QuickTileTarget?, FocusRequester) -> Unit = { _, _ -> },
     onTopEdgeUp: (FocusRequester) -> Unit = {},
     onTileActivated: (QuickTileTarget) -> Boolean = { false },
     onRequestPermission: () -> Unit,
@@ -2255,7 +2289,7 @@ private fun QuickAccessView(
         fun topTileModifier(key: String): Modifier = Modifier
             .focusRequester(requesters.getOrPut(key) { FocusRequester() })
             .onFocusChanged {
-                if (it.isFocused) byKey[key]?.let(onTileFocused)
+                if (it.isFocused) byKey[key]?.let { tile -> onTileFocused(tile, requesters.getValue(key)) }
                 else { paneSwitchPress.cancel(key); topEdgePress.cancel(key) }
             }
             .onPreviewKeyEvent { event ->
@@ -2265,7 +2299,7 @@ private fun QuickAccessView(
                 val inTop = key in topKeys
                 val group = if (inTop) topKeys else bookmarkKeys
                 val index = group.indexOf(key)
-                if (paneRole != PaneRole.SINGLE && movingTile == null && direction == Key.DirectionUp &&
+                if ((paneRole != PaneRole.SINGLE || singleRemote) && movingTile == null && direction == Key.DirectionUp &&
                     index in 0 until columns && (inTop || topKeys.isEmpty())) {
                     return@onPreviewKeyEvent topEdgeKey(event, key, requesters.getValue(key))
                 }
@@ -2370,9 +2404,9 @@ private fun QuickAccessView(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)
-                        .then(if (paneRole != PaneRole.SINGLE && topKeys.isEmpty() && bookmarkKeys.isEmpty()) {
+                        .then(if ((paneRole != PaneRole.SINGLE || singleRemote) && topKeys.isEmpty() && bookmarkKeys.isEmpty()) {
                             Modifier.focusRequester(emptyFocus)
-                                .onFocusChanged { if (!it.hasFocus) topEdgePress.clear() }
+                                .onFocusChanged { if (it.isFocused) onTileFocused(null, emptyFocus) else if (!it.hasFocus) topEdgePress.clear() }
                                 .onPreviewKeyEvent { event ->
                                     if (event.key == Key.DirectionUp) topEdgeKey(event, headerKey, emptyFocus)
                                     else {
@@ -2715,6 +2749,7 @@ private fun NoSearchResultsView(
     pv: PaddingValues,
     onClear: () -> Unit,
     panelModifier: Modifier = Modifier,
+    returnFocus: FocusRequester? = null,
 ) {
     Box(
         modifier = Modifier
@@ -2737,7 +2772,7 @@ private fun NoSearchResultsView(
                 stringResource(R.string.search_no_matches),
                 style = MaterialTheme.typography.titleMedium
             )
-            OutlinedButton(onClick = onClear) {
+            OutlinedButton(onClick = onClear, modifier = if (returnFocus != null) Modifier.focusRequester(returnFocus) else Modifier) {
                 Text(stringResource(R.string.clear))
             }
         }

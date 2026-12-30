@@ -462,4 +462,9 @@
     <string name="librera_page_wrap_fallback">Oryginalny układ: tej strony nie można zawinąć bez utraty treści.</string>
     <string name="librera_scroll_speed">Szybkość przewijania</string>
     <string name="shizuku_disabled">Shizuku jest wyłączone we Fluffy</string>
+    <string name="file_clipboard_copy">Kopiuj</string>
+    <string name="file_clipboard_cut">Wytnij</string>
+    <string name="file_clipboard_ready">Pliki gotowe do wklejenia</string>
+    <string name="file_clipboard_invalid_target">Katalog docelowy jest niedostępny</string>
+    <string name="file_clipboard_conflict">Plik lub katalog o tej nazwie już istnieje</string>
 </resources>
