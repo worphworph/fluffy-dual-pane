@@ -54,7 +54,7 @@ internal object LibreraPageWrapFeature {
             info=doc.preparePageWrap(page,textSize,dw,dh)
             done=true
             state.statusPage=page;state.available=info!=null
-            if(info==null&&isStillCurrent())Toast.makeText(context,R.string.librera_page_wrap_fallback,Toast.LENGTH_SHORT).show()
+            // Unsupported or text-free source pages stay intact in the original viewport.
         }
         if(!done){CircularWavyProgressIndicator();return true}
         val active=info?:return false
@@ -66,7 +66,7 @@ internal object LibreraPageWrapFeature {
                 val failed=info
                 if(isStillCurrent()&&failed!=null){
                     info=null;state.available=false;done=true
-                    Toast.makeText(context,R.string.librera_page_wrap_fallback,Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context,R.string.librera_reflow_failed,Toast.LENGTH_SHORT).show()
                     onCloseFailed(failed)
                 }
             },
