@@ -201,9 +201,10 @@ private class LibreraBookmarkStore(context:Context,id:String){
     },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
 }
 
-@Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
+@Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,scrollSpeedPercent:Int,onScrollSpeedChange:(Int)->Unit,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
     var size by remember{mutableIntStateOf(fontSize)}
     val current=remember{FocusRequester()}
+    val speedFocus=remember{FocusRequester()}
     LaunchedEffect(Unit){runCatching{current.requestFocus()}}
     AlertDialog(
         modifier=Modifier.widthIn(max=320.dp),onDismissRequest=onDismiss,
@@ -219,9 +220,12 @@ private class LibreraBookmarkStore(context:Context,id:String){
                 Spacer(Modifier.height(4.dp))
                 LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    OutlinedButton(enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
-                    OutlinedButton(enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
+                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
+                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
                 }
+                LibreraInfoLabel(stringResource(R.string.librera_scroll_speed))
+                SliderSettingContent(scrollSpeedPercent.toFloat(),LibreraScrollSpeed.MIN.toFloat(),LibreraScrollSpeed.MAX.toFloat(),LibreraScrollSpeed.STEP.toFloat(),
+                    sliderModifier=Modifier.focusRequester(speedFocus),compact=true,valueFormatter={"${it.toInt()}%"}){onScrollSpeedChange(it.toInt())}
             }
         },
         confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}}

@@ -48,4 +48,14 @@ class LibreraPanTargetTest {
         assertEquals(1f,curve.progress(1f),.001f)
         assertTrue(curve.progress(.5f) in 0f..1f)
     }
+    @Test fun scrollSpeedUsesExactApprovedStepsAndDefault(){
+        assertEquals(100,LibreraScrollSpeed.DEFAULT)
+        assertEquals(50,LibreraScrollSpeed.normalize(1))
+        assertEquals(250,LibreraScrollSpeed.normalize(300))
+        assertEquals(125,LibreraScrollSpeed.normalize(119))
+        assertEquals(120,LibreraScrollSpeed.stepDurationMs(100))
+        assertEquals(60,LibreraScrollSpeed.stepDurationMs(200))
+        assertEquals(240,LibreraScrollSpeed.stepDurationMs(50))
+        assertEquals(48,LibreraScrollSpeed.stepDurationMs(250))
+    }
 }
