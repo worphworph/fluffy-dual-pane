@@ -268,10 +268,10 @@ private fun FullscreenLibreraViewer(
             val h=openingConfig.screenHeightDp-64
             val current=LibreraDoc.open(context,io,uri,displayName,w,h,password)
             unowned=current
-            if(preferred.enabled && current.isTextReflowable && !current.isPdfReflowCandidate) {
+            if(preferred.enabled && LibreraPageWrapFeature.effective(preferred.mode)!=LibreraReflowMode.OFF && current.isTextReflowable && !current.isPdfReflowCandidate) {
                 try {
                     if(preferred.mode==LibreraReflowMode.BOOK)current.setReflow(true,preferred.fontSize,w,h,0)
-                    startupMode=preferred.mode
+                    startupMode=LibreraPageWrapFeature.effective(preferred.mode)
                 } catch(e:CancellationException){throw e}
                 catch(e:Exception){startupLayoutFailure=true}
             }
@@ -323,13 +323,9 @@ private fun FullscreenLibreraViewer(
     val pagerState = key(layoutEpoch) { rememberPagerState(initialPage = layoutPage, pageCount = { pageCount }) }
     // Per-source-page support may differ (e.g. a vector diagram); retain the selected
     // global mode but use the original viewer controls for that unsupported page.
-    var wrapStatusPage by remember(doc,layoutEpoch){mutableStateOf(-1)}
-    var wrapStatusAvailable by remember(doc,layoutEpoch){mutableStateOf(false)}
-    val activeSourceWrap = reflowMode==LibreraReflowMode.PAGE && wrapStatusPage==pagerState.currentPage && wrapStatusAvailable
-    val textReflow = reflowMode==LibreraReflowMode.BOOK || (reflowMode==LibreraReflowMode.PAGE && (activeSourceWrap||wrapStatusPage!=pagerState.currentPage))
-    var wrappedMove:((Int,Boolean)->Unit)? by remember(doc){mutableStateOf(null)}
-    var wrappedRelease:((Int)->Unit)? by remember(doc){mutableStateOf(null)}
-    var wrappedCancel:(()->Unit)? by remember(doc){mutableStateOf(null)}
+    val pageWrap=remember(doc,layoutEpoch){LibreraPageWrapFeature.State()}
+    val activeSourceWrap = pageWrap.isActive(reflowMode,pagerState.currentPage)
+    val textReflow = reflowMode==LibreraReflowMode.BOOK || pageWrap.isReflowView(reflowMode,pagerState.currentPage)
     BackHandler { onClose() }
 
     val cfg = LocalConfiguration.current
@@ -378,7 +374,7 @@ private fun FullscreenLibreraViewer(
         if(layoutBusy)return
         val page = (pagerState.currentPage + delta).coerceIn(0, pageCount - 1)
         if (!isNavigating && page != pagerState.currentPage) {
-            if(reflowMode==LibreraReflowMode.PAGE){zoomMode=false;zoomTarget=1f}
+            if(LibreraPageWrapFeature.isSelected(reflowMode)){zoomMode=false;zoomTarget=1f}
             if(retainEdge){edgeDestination=page to delta;edgeKeyHeld=delta}
             isNavigating = true
             viewerScope.launch {
@@ -389,7 +385,7 @@ private fun FullscreenLibreraViewer(
     fun changeTextLayout(mode:LibreraReflowMode,size:Int) {
         if(layoutBusy)return
         val current=doc?:return
-        if(current.isPdfReflowCandidate)return
+        if(current.isPdfReflowCandidate || LibreraPageWrapFeature.effective(mode)!=mode)return
         if(mode!=LibreraReflowMode.OFF&&!current.isTextReflowable)return
         val page=pagerState.currentPage
         layoutBusy=true;layoutFailure=false
@@ -494,7 +490,7 @@ private fun FullscreenLibreraViewer(
                             Row(
                                 modifier = Modifier
                                     .focusRequester(counterFocus)
-                                    .onFocusChanged { counterFocused = it.isFocused; if(!it.isFocused){cancelPan?.invoke();wrappedCancel?.invoke()} }
+                                    .onFocusChanged { counterFocused = it.isFocused; if(!it.isFocused){cancelPan?.invoke();pageWrap.cancel?.invoke()} }
                                     .focusProperties {
                                         up = FocusRequester.Cancel
                                         down = FocusRequester.Cancel
@@ -534,8 +530,8 @@ private fun FullscreenLibreraViewer(
                                         if(ev.type==KeyEventType.KeyDown && native.repeatCount==0)edgeKeyHeld=0
                                         if(ev.type==KeyEventType.KeyUp && activeSourceWrap){
                                             when(ev.key){
-                                                Key.DirectionUp->wrappedRelease?.invoke(-1)
-                                                Key.DirectionDown->wrappedRelease?.invoke(1)
+                                                Key.DirectionUp->pageWrap.release?.invoke(-1)
+                                                Key.DirectionDown->pageWrap.release?.invoke(1)
                                                 else->return@onPreviewKeyEvent false
                                             }
                                             return@onPreviewKeyEvent true
@@ -554,8 +550,8 @@ private fun FullscreenLibreraViewer(
                                         when (ev.key) {
                                             Key.Plus, Key.NumPadAdd, Key.Equals -> { adjustZoom(0.1f); true }
                                             Key.Minus, Key.NumPadSubtract -> { adjustZoom(-0.1f); true }
-                                            Key.DirectionUp -> { if(activeSourceWrap)wrappedMove?.invoke(-1,native.repeatCount>0) else if(reflowMode==LibreraReflowMode.PAGE&&wrapStatusPage!=pagerState.currentPage) Unit else if (zoomMode) panUp?.invoke(native.repeatCount>0) else stepPage(-1); true }
-                                            Key.DirectionDown -> { if(activeSourceWrap)wrappedMove?.invoke(1,native.repeatCount>0) else if(reflowMode==LibreraReflowMode.PAGE&&wrapStatusPage!=pagerState.currentPage) Unit else if (zoomMode) panDown?.invoke(native.repeatCount>0) else stepPage(1); true }
+                                            Key.DirectionUp -> { if(activeSourceWrap)pageWrap.move?.invoke(-1,native.repeatCount>0) else if(pageWrap.isPending(reflowMode,pagerState.currentPage)) Unit else if (zoomMode) panUp?.invoke(native.repeatCount>0) else stepPage(-1); true }
+                                            Key.DirectionDown -> { if(activeSourceWrap)pageWrap.move?.invoke(1,native.repeatCount>0) else if(pageWrap.isPending(reflowMode,pagerState.currentPage)) Unit else if (zoomMode) panDown?.invoke(native.repeatCount>0) else stepPage(1); true }
                                             Key.DirectionLeft -> if (zoomMode) { panLeft?.invoke(native.repeatCount>0); true } else false
                                             Key.DirectionRight -> if (zoomMode) { panRight?.invoke(native.repeatCount>0); true } else false
                                             else -> false
@@ -652,40 +648,16 @@ private fun FullscreenLibreraViewer(
                     }
                     val vw = cw.coerceAtLeast(64)
                     val vh = ch.coerceAtLeast(64)
-                    val isCurrentSourcePage=page==pagerState.currentPage
-                    var pageWrapInfo by remember(doc,page,reflowMode,textSize,vw,vh,isCurrentSourcePage){mutableStateOf<LibreraPageWrapInfo?>(null)}
-                    var pageWrapDone by remember(doc,page,reflowMode,textSize,vw,vh,isCurrentSourcePage){mutableStateOf(false)}
-                    LaunchedEffect(doc,page,reflowMode,textSize,vw,vh,isCurrentSourcePage){
-                        if(reflowMode!=LibreraReflowMode.PAGE||!isCurrentSourcePage)return@LaunchedEffect
-                        pageWrapDone=false;pageWrapInfo=null
-                        zoomMode=false;zoomTarget=1f
-                        wrapStatusPage=-1;wrapStatusAvailable=false
-                        val dw=with(density){vw.toDp().value.roundToInt()}
-                        val dh=with(density){vh.toDp().value.roundToInt()}
-                        pageWrapInfo=doc?.preparePageWrap(page,textSize,dw,dh)
-                        pageWrapDone=true
-                        wrapStatusPage=page;wrapStatusAvailable=pageWrapInfo!=null
-                        if(pageWrapInfo==null&&page==pagerState.currentPage)
-                            android.widget.Toast.makeText(context,R.string.librera_page_wrap_fallback,android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                    if(reflowMode==LibreraReflowMode.PAGE && isCurrentSourcePage && !pageWrapDone) {
-                        CircularWavyProgressIndicator()
-                    } else if(reflowMode==LibreraReflowMode.PAGE && isCurrentSourcePage && pageWrapInfo!=null) {
-                        LibreraWrappedPageViewport(
-                            doc=doc!!,info=pageWrapInfo!!,viewportW=vw,viewportH=vh,
-                            darkMode=pdfDarkMode,colorMode=colorMode,readerResumed=readerResumed,scrollSpeedPercent=scrollSpeedPercent,
-                            onBoundary={direction->stepPage(direction)},
-                            onRenderFailed={
-                                val failed=pageWrapInfo
-                                if(page==pagerState.currentPage&&failed!=null){
-                                    pageWrapInfo=null;wrapStatusAvailable=false;pageWrapDone=true
-                                    android.widget.Toast.makeText(context,R.string.librera_page_wrap_fallback,android.widget.Toast.LENGTH_SHORT).show()
-                                    viewerScope.launch{doc?.closePageWrap(failed)}
-                                }
-                            },
-                            onHandlers={move,release,cancel->wrappedMove=move;wrappedRelease=release;wrappedCancel=cancel}
-                        )
-                    } else {
+                    val showingWrappedPage=LibreraPageWrapFeature.Content(
+                        state=pageWrap,doc=doc!!,page=page,selectedMode=reflowMode,textSize=textSize,
+                        isCurrent=page==pagerState.currentPage,isStillCurrent={page==pagerState.currentPage},
+                        viewportW=vw,viewportH=vh,darkMode=pdfDarkMode,colorMode=colorMode,
+                        readerResumed=readerResumed,scrollSpeedPercent=scrollSpeedPercent,
+                        onStart={zoomMode=false;zoomTarget=1f},
+                        onBoundary={direction->stepPage(direction)},
+                        onCloseFailed={failed->viewerScope.launch{doc?.closePageWrap(failed)}}
+                    )
+                    if(!showingWrappedPage) {
                     val scope = rememberCoroutineScope()
                     val minScale = 1f
                     val maxScale = 5f

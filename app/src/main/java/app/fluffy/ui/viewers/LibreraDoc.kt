@@ -160,7 +160,7 @@ internal class LibreraDoc private constructor(
             check(!closed)
             ctx.ensureActive()
             closePageWrapLocked()
-            if(isPdfReflowCandidate||reflowEnabled||!isTextReflowable)return@synchronized null
+            if(!LibreraPageWrapFeature.ENABLED||isPdfReflowCandidate||reflowEnabled||!isTextReflowable)return@synchronized null
             val baseline=pdf?:return@synchronized null
             if(page !in 0 until baseline.pageCount())return@synchronized null
             // Whole-book PDF conversion is no longer used in this mode.

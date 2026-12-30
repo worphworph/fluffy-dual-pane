@@ -68,4 +68,10 @@ class LibreraPanTargetTest {
         assertEquals(600,LibreraFixedPaging.entryY(bounds,1))
         assertEquals(-600,LibreraFixedPaging.entryY(bounds,-1))
     }
+    @Test fun disablingPageExperimentNeverChangesBookOrOff(){
+        assertEquals(LibreraReflowMode.OFF,LibreraPageWrapFeature.effective(LibreraReflowMode.PAGE,false))
+        assertEquals(LibreraReflowMode.BOOK,LibreraPageWrapFeature.effective(LibreraReflowMode.BOOK,false))
+        assertEquals(LibreraReflowMode.OFF,LibreraPageWrapFeature.effective(LibreraReflowMode.OFF,false))
+        assertEquals(LibreraReflowMode.PAGE,LibreraPageWrapFeature.effective(LibreraReflowMode.PAGE,true))
+    }
 }

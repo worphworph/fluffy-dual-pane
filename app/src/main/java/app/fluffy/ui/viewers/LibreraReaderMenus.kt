@@ -217,7 +217,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
                     val selected=if(allowReflow)mode==choice else choice==LibreraReflowMode.OFF
                     LibreraModeChoice(stringResource(label),active=selected,
                         modifier=if(selected)Modifier.focusRequester(current).focusProperties{if(!allowReflow)down=speedFocus} else Modifier,
-                        enabled=allowReflow||choice==LibreraReflowMode.OFF){onApply(choice,size)}
+                        enabled=choice==LibreraReflowMode.OFF||(allowReflow&&LibreraPageWrapFeature.effective(choice)==choice)){onApply(choice,size)}
                 }
                 Spacer(Modifier.height(4.dp))
                 if(allowReflow)LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
