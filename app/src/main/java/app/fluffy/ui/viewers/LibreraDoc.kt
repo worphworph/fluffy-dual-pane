@@ -81,8 +81,10 @@ internal class LibreraDoc private constructor(
         synchronized(lock) {
             check(!closed)
             ctx.ensureActive()
+            // Keep PDF in its original layout regardless of saved EPUB preferences.
+            if(isPdfReflowCandidate)return@synchronized page.coerceIn(0,pageCount-1)
             closePageWrapLocked()
-            require(isTextReflowable||isPdfReflowCandidate)
+            require(isTextReflowable)
             require(font in 12..48)
             if(!enabled&&!reflowEnabled)return@synchronized page.coerceIn(0,pageCount-1)
             val old=pdf?:throw IOException("No text reader")
@@ -158,7 +160,7 @@ internal class LibreraDoc private constructor(
             check(!closed)
             ctx.ensureActive()
             closePageWrapLocked()
-            if(reflowEnabled||!isTextReflowable&&!isPdfReflowCandidate)return@synchronized null
+            if(isPdfReflowCandidate||reflowEnabled||!isTextReflowable)return@synchronized null
             val baseline=pdf?:return@synchronized null
             if(page !in 0 until baseline.pageCount())return@synchronized null
             // Whole-book PDF conversion is no longer used in this mode.

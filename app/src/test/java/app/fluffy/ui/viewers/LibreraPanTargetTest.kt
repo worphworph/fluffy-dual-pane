@@ -58,4 +58,14 @@ class LibreraPanTargetTest {
         assertEquals(240,LibreraScrollSpeed.stepDurationMs(50))
         assertEquals(48,LibreraScrollSpeed.stepDurationMs(250))
     }
+    @Test fun fixedPageAdvanceOnlyFreshVerticalKeyAtReachedEdge(){
+        assertEquals(1,LibreraFixedPaging.atEdge(LibreraPanPoint(0,-600),bounds,-70,false))
+        assertEquals(-1,LibreraFixedPaging.atEdge(LibreraPanPoint(0,600),bounds,70,false))
+        assertEquals(0,LibreraFixedPaging.atEdge(LibreraPanPoint(0,-599),bounds,-70,false))
+        assertEquals(0,LibreraFixedPaging.atEdge(LibreraPanPoint(0,-600),bounds,-70,true))
+        assertEquals(0,LibreraFixedPaging.atEdge(LibreraPanPoint(0,600),bounds,70,true))
+        assertEquals(0,LibreraFixedPaging.atEdge(LibreraPanPoint(0,600),bounds,0,false))
+        assertEquals(600,LibreraFixedPaging.entryY(bounds,1))
+        assertEquals(-600,LibreraFixedPaging.entryY(bounds,-1))
+    }
 }

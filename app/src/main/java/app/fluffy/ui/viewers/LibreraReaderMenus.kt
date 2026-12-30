@@ -88,17 +88,17 @@ import java.security.MessageDigest
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun LibreraModeChoice(text:String,active:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
+@Composable private fun LibreraModeChoice(text:String,active:Boolean,modifier:Modifier=Modifier,enabled:Boolean=true,onClick:()->Unit){
     var focused by remember{mutableStateOf(false)}
     val colors=MaterialTheme.colorScheme
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp){Surface(
-        onClick=onClick,shape=RoundedCornerShape(6.dp),
+        onClick=onClick,enabled=enabled,shape=RoundedCornerShape(6.dp),
         color=if(active||focused)colors.primaryContainer.copy(alpha=if(active).85f else .45f) else Color.Transparent,
-        border=BorderStroke(if(focused)2.dp else 1.dp,if(focused||active)colors.primary else colors.outlineVariant.copy(alpha=.35f)),
+        border=BorderStroke(if(focused)2.dp else 1.dp,if(focused||active)colors.primary else colors.outlineVariant.copy(alpha=if(enabled).35f else .15f)),
         modifier=modifier.fillMaxWidth().heightIn(min=34.dp).semantics{selected=active}.onFocusChanged{focused=it.isFocused}
     ){
         Text(text,modifier=Modifier.padding(horizontal=8.dp,vertical=5.dp),
-            style=MaterialTheme.typography.bodyMedium,color=colors.onSurface)
+            style=MaterialTheme.typography.bodyMedium,color=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f))
     }}
 }
 
@@ -201,7 +201,7 @@ private class LibreraBookmarkStore(context:Context,id:String){
     },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
 }
 
-@Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,scrollSpeedPercent:Int,onScrollSpeedChange:(Int)->Unit,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
+@Composable internal fun LibreraReflowDialog(mode:LibreraReflowMode,fontSize:Int,allowReflow:Boolean=true,scrollSpeedPercent:Int,onScrollSpeedChange:(Int)->Unit,onDismiss:()->Unit,onApply:(LibreraReflowMode,Int)->Unit){
     var size by remember{mutableIntStateOf(fontSize)}
     val current=remember{FocusRequester()}
     val speedFocus=remember{FocusRequester()}
@@ -214,14 +214,17 @@ private class LibreraBookmarkStore(context:Context,id:String){
                 val options=listOf(LibreraReflowMode.OFF to R.string.librera_reflow_mode_off,
                     LibreraReflowMode.BOOK to R.string.librera_reflow_mode_book,LibreraReflowMode.PAGE to R.string.librera_reflow_mode_page)
                 options.forEach{(choice,label)->
-                    LibreraModeChoice(stringResource(label),active=mode==choice,
-                        modifier=if(mode==choice)Modifier.focusRequester(current) else Modifier){onApply(choice,size)}
+                    val selected=if(allowReflow)mode==choice else choice==LibreraReflowMode.OFF
+                    LibreraModeChoice(stringResource(label),active=selected,
+                        modifier=if(selected)Modifier.focusRequester(current).focusProperties{if(!allowReflow)down=speedFocus} else Modifier,
+                        enabled=allowReflow||choice==LibreraReflowMode.OFF){onApply(choice,size)}
                 }
                 Spacer(Modifier.height(4.dp))
-                LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
+                if(allowReflow)LibreraInfoLabel(stringResource(R.string.librera_reflow_font_size,size))
+                else Text(stringResource(R.string.librera_reflow_font_size,size),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface.copy(alpha=.38f),fontWeight=FontWeight.SemiBold)
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
-                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
+                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=allowReflow&&size>12,onClick={size=(size-2).coerceAtLeast(12)}){Text("−")}
+                    OutlinedButton(modifier=Modifier.focusProperties{down=speedFocus},enabled=allowReflow&&size<48,onClick={size=(size+2).coerceAtMost(48)}){Text("+")}
                 }
                 LibreraInfoLabel(stringResource(R.string.librera_scroll_speed))
                 SliderSettingContent(scrollSpeedPercent.toFloat(),LibreraScrollSpeed.MIN.toFloat(),LibreraScrollSpeed.MAX.toFloat(),LibreraScrollSpeed.STEP.toFloat(),
