@@ -1291,7 +1291,7 @@ fun FileBrowserScreen(
                             if (event.type == KeyEventType.KeyDown) {
                                 emptyTopEdge.down(owner, key.keyCode, key.downTime, key.deviceId, key.repeatCount)
                             } else if (event.type == KeyEventType.KeyUp && emptyTopEdge.up(
-                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled)) {
+                                    owner, key.keyCode, key.downTime, key.deviceId, key.isCanceled, key.eventTime)) {
                                 openToolbarFrom(paneContentFocus)
                             }
                             true
@@ -2208,7 +2208,7 @@ private fun QuickAccessView(
             if (event.type == KeyEventType.KeyDown) {
                 topEdgePress.down(owner, native.keyCode, native.downTime, native.deviceId, native.repeatCount)
             } else if (event.type == KeyEventType.KeyUp && topEdgePress.up(
-                    owner, native.keyCode, native.downTime, native.deviceId, native.isCanceled)) {
+                    owner, native.keyCode, native.downTime, native.deviceId, native.isCanceled, native.eventTime)) {
                 onTopEdgeUp(focus)
             }
             return true
