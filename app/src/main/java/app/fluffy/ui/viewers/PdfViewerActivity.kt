@@ -73,6 +73,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -406,9 +408,17 @@ private fun FullscreenPdfViewer(
     }
 
     val pageCount = doc!!.pageCount
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { pageCount })
-    LaunchedEffect(uri, pageCount) {
-        runCatching { pagerState.scrollToPage(0) }
+    val positionStore = remember(context, uri) { ReadingPositionStore(context, uri.toString()) }
+    val initialPage = remember(uri, doc) { positionStore.load()?.clamped(pageCount) ?: 0 }
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { pageCount })
+    LaunchedEffect(uri, pagerState, pageCount) {
+        var last = initialPage
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (page != last && page in 0 until pageCount) {
+                last = page
+                positionStore.save(ReadingPosition(page, pageCount))
+            }
+        }
     }
     BackHandler { onClose() }
 
