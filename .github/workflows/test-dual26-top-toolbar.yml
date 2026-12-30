@@ -1,0 +1,23 @@
+name: Dual pane top-edge unit preflight
+on:
+  push:
+    branches: [test-dual26-top-toolbar]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+      - name: Compile product Kotlin and run focused logical tests
+        run: ./gradlew --build-cache :app:compileDebugKotlin :app:testDebugUnitTest --tests 'app.fluffy.ui.components.DoubleUpGateTest' --tests 'app.fluffy.ui.components.DpadReleaseGateTest'
