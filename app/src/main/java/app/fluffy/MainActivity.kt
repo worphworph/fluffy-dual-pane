@@ -387,6 +387,13 @@ class MainActivity : AppCompatActivity() {
                 val activeState = if (activeRight && rightState != null) rightState else browserState
                 LaunchedEffect(dualMode) { if (!dualMode) activeRight = false }
                 val workInfos by tasksVM.workInfos.collectAsState()
+                var fileClipboard by remember { mutableStateOf(SessionFileClipboard<Uri>()) }
+                var clipboardPreparing by remember { mutableStateOf(false) }
+                LaunchedEffect(workInfos, fileClipboard.pending) {
+                    val job = fileClipboard.pending ?: return@LaunchedEffect
+                    val completed = workInfos.firstOrNull { it.id.toString() == job.id && it.state.isFinished } ?: return@LaunchedEffect
+                    fileClipboard = fileClipboard.finished(job.id, completed.state == WorkInfo.State.SUCCEEDED)
+                }
                 val queuedTasks by tasksVM.queuedTasks.collectAsState()
                 val pendingRun by tasksVM.pendingRun.collectAsState()
                 val remountRequest by remountApprover.request.collectAsState()
@@ -535,6 +542,46 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         },
                                         directTransfer = paneRole != PaneRole.SINGLE && !s.taskMode,
+                                        singleRemote = television,
+                                        canPasteFiles = fileClipboard.canPaste && !clipboardPreparing,
+                                        onStageFileClipboard = { sources, origin, cut ->
+                                            val updated = fileClipboard.stage(sources, origin, cut)
+                                            if (updated != fileClipboard) {
+                                                fileClipboard = updated
+                                                lifecycleScope.launch { snackbar.show(getString(R.string.file_clipboard_ready)) }
+                                            }
+                                        },
+                                        onPasteFiles = { target ->
+                                            val entry = fileClipboard.entry
+                                            if (entry != null && fileClipboard.canPaste && !clipboardPreparing) {
+                                                clipboardPreparing = true
+                                                lifecycleScope.launch {
+                                                    try {
+                                                        if (DualPaneTransferPolicy.blocked(entry.sources, entry.origin, target)) {
+                                                            snackbar.show(getString(R.string.same_folder_copy_warning))
+                                                        } else {
+                                                            val problem = withContext(Dispatchers.IO) {
+                                                                when {
+                                                                    !io.isDirectory(target) -> R.string.file_clipboard_invalid_target
+                                                                    entry.sources.any { !hasSourceAccess(it) || !io.exists(it) } -> R.string.source_permission_expired
+                                                                    else -> {
+                                                                        val names = entry.sources.map(io::queryDisplayName)
+                                                                        if (names.distinct().size != names.size || names.any { io.childExists(target, it) }) R.string.file_clipboard_conflict else null
+                                                                    }
+                                                                }
+                                                            }
+                                                            if (problem != null) snackbar.show(getString(problem))
+                                                            else if (fileClipboard.entry == entry && fileClipboard.canPaste) {
+                                                                val action = if (entry.cut) PendingAction.Move(entry.sources) else PendingAction.Copy(entry.sources)
+                                                                enqueueClipboardTransfer(action, target, { fileClipboard.entry == entry && fileClipboard.canPaste }) { id -> fileClipboard = fileClipboard.submitted(id, entry) }
+                                                            }
+                                                        }
+                                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                                    catch (_: Exception) { snackbar.show(getString(R.string.file_clipboard_invalid_target)) }
+                                                    finally { clipboardPreparing = false }
+                                                }
+                                            }
+                                        },
                                         isPickerMode = isPickerMode && !isTreePickMode && !isCreateDocumentMode,
                                         onPickFile = { uri -> returnPickedFile(uri) },
 
@@ -1401,6 +1448,18 @@ class MainActivity : AppCompatActivity() {
     private fun dismissInAppFolderPicker() {
         showInAppFolderPicker.value = false
         clearFolderPicker()
+    }
+
+    private fun enqueueClipboardTransfer(action: PendingAction, target: Uri, canEnqueue: () -> Boolean, onEnqueued: (String) -> Unit) {
+        when (action) {
+            is PendingAction.Copy -> confirmShellWrite(target, action.uris) {
+                if (canEnqueue()) onEnqueued(tasksVM.enqueueCopy(action.uris, target, overwrite = false))
+            }
+            is PendingAction.Move -> confirmShellWrite(target, action.uris) {
+                if (canEnqueue()) onEnqueued(tasksVM.enqueueMove(action.uris, target, overwrite = false))
+            }
+            else -> Unit
+        }
     }
 
     private fun handleTargetDirPicked(target: Uri) {

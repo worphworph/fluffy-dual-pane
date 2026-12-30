@@ -518,4 +518,9 @@
     <string name="librera_page_wrap_fallback">Original layout: this page cannot be wrapped without losing content.</string>
     <string name="librera_scroll_speed">Scroll speed</string>
     <string name="shizuku_disabled">Shizuku is disabled in Fluffy</string>
+    <string name="file_clipboard_copy">Copy</string>
+    <string name="file_clipboard_cut">Cut</string>
+    <string name="file_clipboard_ready">Files ready to paste</string>
+    <string name="file_clipboard_invalid_target">Destination folder is inaccessible</string>
+    <string name="file_clipboard_conflict">A file or folder with that name already exists</string>
 </resources>

@@ -20,4 +20,4 @@ jobs:
         with:
           cache-read-only: false
       - name: Compile product Kotlin and run focused logical tests
-        run: ./gradlew --build-cache :app:compileDebugKotlin :app:testDebugUnitTest --tests 'app.fluffy.ui.viewers.ReadingPositionTest'
+        run: ./gradlew --build-cache :app:compileDebugKotlin :app:testDebugUnitTest --tests 'app.fluffy.SessionFileClipboardTest' --tests 'app.fluffy.DualPaneTransferPolicyTest' --tests 'app.fluffy.ui.components.DoubleUpGateTest' --tests 'app.fluffy.ui.components.DpadReleaseGateTest'
