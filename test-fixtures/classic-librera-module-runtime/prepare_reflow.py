@@ -55,3 +55,11 @@ with zipfile.ZipFile(p/"neutral-page.epub","w") as z:
   body=f'<h1>NEUTRAL {word} CHAPTER</h1><p><img src="{color}.png" alt="Neutral marker" width="100" height="100"/></p>'
   body+="".join(f"<p>{word} ANCHOR {i:03d}. Original readable words for a page wrapping test. Each source page preserves content and numbering.</p>" for i in range(36))
   z.writestr(fn+".xhtml",'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Neutral</title></head><body>'+body+'</body></html>')
+
+# Same neutral raster artwork, isolated image-only first spine item; second stays text.
+with zipfile.ZipFile(p/"neutral-page.epub") as src,zipfile.ZipFile(p/"neutral-graphic-only.epub","w") as dst:
+ for f in src.infolist():
+  data=src.read(f.filename)
+  if f.filename=="one.xhtml":
+   data=b'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Neutral</title></head><body><p><img src="red.png" alt="" width="100" height="100"/></p></body></html>'
+  dst.writestr(f,data)

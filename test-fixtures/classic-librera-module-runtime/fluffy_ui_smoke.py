@@ -181,83 +181,56 @@ def cached_page_files():
 
 def close_reader():
  key("KEYCODE_BACK");wait_activity("MainActivity");time.sleep(.5)
-def menu_node(title):
- root=dump()
- parent={c:p for p in root.iter("node") for c in p}
- for n in root.iter("node"):
-  if n.get("text")==title:
-   chain=[n]
-   while chain[-1] in parent:chain.append(parent[chain[-1]])
-   return chain
- raise RuntimeError("Missing "+title+" "+str(labels(root)))
-
-def pref_mode():
- value=shell("run-as",PKG,"cat","shared_prefs/librera_reflow.xml")
- node=ET.fromstring(value).find("./string[@name='mode']")
- return node.text if node is not None else "OFF"
-def wait_pref(mode):
- for _ in range(12):
-  if pref_mode()==mode:return
-  time.sleep(.4)
- raise RuntimeError("Wrong persisted mode "+pref_mode()+" expected "+mode)
-def disabled(title):
- return any(n.get("enabled")=="false" for n in menu_node(title))
-def assert_pdf_dialog(saved):
- open_reader_menu("Reflow text")
- assert disabled("Whole document") and disabled("Current source page"),("PDF mode controls not disabled",labels(dump()),[n.attrib for n in menu_node("Whole document")])
- assert disabled("+") and disabled("−"),("PDF font buttons not disabled",labels(dump()))
- # Disabled rows must not accept direct clicks either.
- tap("Whole document");seek("Reflow text")
- tap("Current source page");seek("Reflow text")
- tap("+");seek("Text size: 24")
- # Touching disabled controls must not destroy focus path; reacquire active Off.
- tapnode(seek("Off"))
- time.sleep(.5);seek("100%")
- assert pref_mode()==saved
- open_reader_menu("Reflow text")
- key("KEYCODE_DPAD_DOWN")
- root=dump()
- assert any(n.get("focused")=="true" and "SeekBar" in n.get("class","") for n in root.iter("node")),("PDF D-pad did not skip disabled controls",labels(root))
- seek("Scroll speed");seek("100%")
- key("KEYCODE_BACK")
- assert pref_mode()==saved
- print("PDF_DISABLED_MODE_FONT_AND_SPEED_FOCUS_PASS",saved,flush=True)
-
-def check_no_pdf_conversion():
- for _ in range(20):
-  paths=shell("run-as",PKG,"find","cache","-name","pdf-reflow.epub","-o","-name","current-page.epub").strip()
-  if not paths:return
-  time.sleep(.25)
- raise RuntimeError("Unexpected conversion on PDF "+paths)
+def edge_log(page,direction):
+ logs=shell("logcat","-d","-s","EdgeAcceptance:D")
+ matches=re.findall(r"ARRIVAL page=(\d+) delta=(-?\d+) y=(-?\d+) bound=(\d+) zoom=([0-9.]+)",logs)
+ assert matches,("Missing edge arrival",logs[-2000:])
+ p,d,y,b,z=matches[-1]
+ assert int(p)==page and int(d)==direction and int(y)==int(b)*direction and abs(float(z)-2)<.01,matches[-1]
+ print("ORIGINAL_PAGE_EDGE_ARRIVAL",matches[-1],flush=True)
+def edge_test(name):
+ assert page_number()==1
+ focus_counter();key("KEYCODE_DPAD_CENTER");seek("200%");time.sleep(.5)
+ shell("logcat","-c");shell("input","keyevent","KEYCODE_F9");time.sleep(3.0)
+ assert page_number()==1,("Held key unexpectedly advanced page",labels(dump()))
+ logs=shell("logcat","-d","-s","EdgeAcceptance:D")
+ matches=re.findall(r"PAN_RELEASE y=(-?\d+) bound=(\d+)",logs)
+ assert matches and int(matches[-1][0])==-int(matches[-1][1]),("Hold has not reached actual bottom",matches,logs[-1500:])
+ key("KEYCODE_DPAD_DOWN");time.sleep(1.5);seek("200%");assert page_number()==2;edge_log(1,1)
+ if name=="PDF":check_paint("blue")
+ key("KEYCODE_DPAD_UP");time.sleep(1.5);seek("200%");assert page_number()==1;edge_log(0,-1)
+ key("KEYCODE_DPAD_CENTER");seek("100%");key("KEYCODE_DPAD_DOWN");assert page_number()==2
+ print("FIXED_ORIGINAL_EDGE_AND_HELD_GUARD_PASS",name,flush=True)
 print("DEBUG_APK_BYTES",APK.stat().st_size,flush=True)
 call("install","-r",str(APK),timeout=60)
 shell("appops","set","--uid",PKG,"MANAGE_EXTERNAL_STORAGE","allow")
 shell("mkdir","-p","/sdcard/Download")
-for fname in ("neutral-pan.pdf","neutral-page.epub","neutral-reflow.epub"):
+for fname in ("neutral-pan.pdf","neutral-graphic-only.epub"):
  call("push",str(FIX/fname),"/sdcard/Download/"+fname)
 start();manager_settings();toggle("Prefer built-in viewers");key("KEYCODE_BACK")
 manager_settings();toggle("Classic Librera reader");key("KEYCODE_BACK");cold("ON");downloads()
-open_file("neutral-reflow.epub","LibreraViewerActivity");ensure_light()
-select_mode("Whole document");seek("133%");wait_pref("BOOK");close_reader()
-open_file("neutral-pan.pdf","LibreraViewerActivity");seek("100%");assert page_count()==2;check_paint("red");check_no_pdf_conversion();assert_pdf_dialog("BOOK");close_reader()
-open_file("neutral-reflow.epub","LibreraViewerActivity");seek("133%");wait_pref("BOOK")
-open_reader_menu("Reflow text");assert not disabled("Current source page") and not disabled("Whole document")
-key("KEYCODE_BACK");close_reader()
-print("BOOK_ACTUAL_PREFERENCE_AND_LAYOUT_PRESERVED_PASS",flush=True)
-open_file("neutral-page.epub","LibreraViewerActivity");ensure_light();select_mode("Current source page");wait_pref("PAGE")
+open_file("neutral-pan.pdf","LibreraViewerActivity");ensure_light();seek("100%");assert page_count()==2;check_paint("red");edge_test("PDF");close_reader()
+open_file("neutral-graphic-only.epub","LibreraViewerActivity");ensure_light();seek("100%");check_paint("red")
+base_count=page_count();assert base_count>=2
+original=source_region_hash();print("GRAPHIC_ORIGINAL_HASH",original,flush=True)
+shell("logcat","-c");select_mode("Current source page")
+seek("100%");check_paint("red");assert page_number()==1 and page_count()==base_count
+logs=shell("logcat","-d","-s","WarningAcceptance:D")
+assert "INTACT_FALLBACK page=0" in logs and "WRAP_RENDER_ERROR" not in logs,logs[-2000:]
+assert not cached_page_files(),("Graphic-only should not create wrapped file",cached_page_files())
+same=source_region_hash()
+assert same==original,("Fallback original pixels differ",original,same)
+print("GRAPHIC_ONLY_INTACT_SILENT_FALLBACK_PASS",same,flush=True)
+# The next real source page has text and raster artwork. Its independent wrap must still work.
+focus_counter();key("KEYCODE_DPAD_DOWN")
+seek("133%");assert page_number()==2 and page_count()==base_count
 for _ in range(20):
  if cached_page_files():break
  time.sleep(.5)
-assert cached_page_files(),("PAGE component did not prepare",labels(dump()))
-seek("133%");check_paint("red");open_reader_menu("Reflow text")
-assert not disabled("Current source page") and not disabled("Whole document")
-key("KEYCODE_BACK");close_reader()
-open_file("neutral-pan.pdf","LibreraViewerActivity");seek("100%");assert page_count()==2;check_paint("red");assert_pdf_dialog("PAGE");check_no_pdf_conversion();close_reader()
-open_file("neutral-page.epub","LibreraViewerActivity");seek("133%");wait_pref("PAGE")
-for _ in range(20):
- if cached_page_files():break
- time.sleep(.5)
-assert cached_page_files()
-check_paint("red");close_reader()
-print("PDF_ORIGINAL_DISABLED_REFLOW_AND_EPUB_PREFERENCES_PASS",flush=True)
-print("PAGE_COMPONENT_AND_BOOK_UI_PASS",flush=True)
+assert cached_page_files(),("Text page did not wrap",labels(dump()))
+check_paint("blue")
+print("TEXT_PAGE_STILL_WRAPS_PASS",flush=True)
+select_mode("Off");seek("100%")
+close_reader()
+open_file("neutral-graphic-only.epub","LibreraViewerActivity");ensure_light();seek("100%");assert page_number()==1;edge_test("EPUB");close_reader()
+print("FINAL_FOCUSED_WARNING_AND_EDGE_PASS",flush=True)
