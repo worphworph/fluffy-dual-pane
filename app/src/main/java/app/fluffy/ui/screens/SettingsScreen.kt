@@ -106,7 +106,7 @@ fun SettingsScreen(vm: SettingsViewModel) {
     val gridCells = remember(cfg.screenWidthDp) { GridCells.Adaptive(minSize = 420.dp) }
 
     val rootAvail = remember(refreshTick) { RootAccess.isAvailable() }
-    val shizukuAvail = remember(refreshTick) { ShizukuAccess.isAvailable() }
+    val shizukuAvail = remember(refreshTick, settings.enableShizuku) { ShizukuAccess.isAvailable() }
     val locale = LocalLocale.current.platformLocale
 
     val settingsTitle = stringResource(R.string.settings)
@@ -162,7 +162,9 @@ fun SettingsScreen(vm: SettingsViewModel) {
                                     .filter { it.isNotBlank() }.joinToString(" • ")
                             }
                             "enableShizuku" -> {
-                                val suffix = if (shizukuAvail) {
+                                val suffix = if (!settings.enableShizuku) {
+                                    stringResource(R.string.shizuku_disabled)
+                                } else if (shizukuAvail) {
                                     stringResource(R.string.running)
                                 } else {
                                     stringResource(R.string.not_running)

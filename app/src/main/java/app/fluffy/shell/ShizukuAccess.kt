@@ -9,7 +9,7 @@ import kotlinx.coroutines.withTimeout
 import rikka.shizuku.Shizuku
 
 class ShizukuAccess {
-    fun isAvailable(): Boolean = Shizuku.pingBinder()
+    fun isAvailable(): Boolean = ShizukuComponent.isEnabled() && Shizuku.pingBinder()
 
     suspend fun ensurePermission(timeoutMs: Long = 15_000): Boolean = withContext(Dispatchers.Main) {
         if (!isAvailable()) return@withContext false
@@ -30,25 +30,28 @@ class ShizukuAccess {
         }.getOrDefault(false)
 
         Shizuku.removeRequestPermissionResultListener(listener)
-        granted
+        granted && isAvailable()
     }
 
     fun newProcess(
         cmd: Array<String>,
         env: Array<String>? = null,
         dir: String? = null,
-    ): Process? = try {
-        val method = Shizuku::class.java.getDeclaredMethod(
-            "newProcess",
-            Array<String>::class.java,
-            Array<String>::class.java,
-            String::class.java,
-        )
-        method.isAccessible = true
-        method.invoke(null, cmd, env, dir) as Process
-    } catch (e: Throwable) {
-        AppLog.d("ShizukuAccess", "newProcess reflection failed", e)
-        null
+    ): Process? {
+        if (!isAvailable()) return null
+        return try {
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java,
+            )
+            method.isAccessible = true
+            method.invoke(null, cmd, env, dir) as Process
+        } catch (e: Throwable) {
+            AppLog.d("ShizukuAccess", "newProcess reflection failed", e)
+            null
+        }
     }
 
     companion object {
@@ -60,6 +63,8 @@ class ShizukuAccess {
                 instance ?: ShizukuAccess().also { instance = it }
             }
         }
+
+        fun isEnabled(): Boolean = ShizukuComponent.isEnabled()
 
         fun isAvailable(): Boolean = getInstance().isAvailable()
 

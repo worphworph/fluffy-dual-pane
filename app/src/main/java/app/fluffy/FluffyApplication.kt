@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.work.WorkManager
 import app.fluffy.cache.CacheManager
 import app.fluffy.di.appModule
+import app.fluffy.data.repository.SettingsRepository
+import app.fluffy.shell.ShizukuComponent
 import app.fluffy.image.GeneratedThumbnail
 import app.fluffy.image.GeneratedThumbnailFetcherFactory
 import app.fluffy.image.GeneratedThumbnailKeyer
@@ -15,6 +17,9 @@ import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collect
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
@@ -28,6 +33,13 @@ class FluffyApplication : Application(), SingletonImageLoader.Factory {
             androidContext(this@FluffyApplication)
             modules(appModule)
         }.koin
+
+        // Load the existing saved switch on startup and synchronize each real change.
+        // The provider defaults disabled in the manifest, including before the process starts.
+        CoroutineScope(Dispatchers.IO).launch {
+            koin.get<SettingsRepository>().settingsFlow.map { it.enableShizuku }
+                .distinctUntilChanged().collect { ShizukuComponent.synchronize(this@FluffyApplication, it) }
+        }
 
         CacheCleanupWorker.schedule(WorkManager.getInstance(this))
 

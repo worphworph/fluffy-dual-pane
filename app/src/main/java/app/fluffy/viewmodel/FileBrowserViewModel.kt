@@ -108,7 +108,8 @@ class FileBrowserViewModel(
                 sortReverse = s.sortReverse
                 if (changedHidden || changedSort || changedReverse) refresh()
                 if (changedRoot || changedShizuku) {
-                    if (_state.value.currentLocation is BrowseLocation.QuickAccess) {
+                    if (_state.value.currentLocation is BrowseLocation.QuickAccess ||
+                        (changedShizuku && !showShizuku && _state.value.currentDir?.scheme == "shizuku")) {
                         showQuickAccess()
                     }
                 }
@@ -608,6 +609,10 @@ class FileBrowserViewModel(
 
     fun openRoot(uri: Uri) { // for picked SAF trees; not used for root/shizuku
         viewModelScope.launch {
+            if (uri.scheme == "shizuku" && !showShizuku) {
+                snackbarManager.show(getString(R.string.shizuku_disabled))
+                return@launch
+            }
             val location = BrowseLocation.SAF(uri)
             val st = _state.value
             val result = withContext(Dispatchers.IO) { runCatching { filtered(io.listChildren(uri)) } }

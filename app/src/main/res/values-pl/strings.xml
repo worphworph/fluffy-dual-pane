@@ -181,7 +181,7 @@
     <string name="setting_enable_root">Włącz dostęp root</string>
     <string name="setting_enable_root_desc">Przeglądaj i zapisuj w folderach systemowych przez powłokę root</string>
     <string name="setting_enable_shizuku">Włącz Shizuku</string>
-    <string name="setting_enable_shizuku_desc">Używaj Shizuku do poleceń powłoki i instalowania APK</string>
+    <string name="setting_enable_shizuku_desc">Używaj Shizuku do poleceń powłoki i instalowania APK. Jeśli po włączeniu nie działa, otwórz ponownie Fluffy.</string>
     <string name="setting_extract_into_subfolder">Rozpakuj do podfolderu</string>
     <string name="setting_extract_into_subfolder_desc">Przy rozpakowywaniu utwórz folder o nazwie archiwum</string>
     <string name="setting_prefer_cr_mime">Preferuj MIME z ContentResolver</string>
@@ -461,4 +461,5 @@
     <string name="librera_page_wrap_description">Zawijaj tylko bieżącą stronę źródłową i przewijaj ją pionowo. Oryginalna numeracja, zakładki i spis treści pozostają bez zmian.</string>
     <string name="librera_page_wrap_fallback">Oryginalny układ: tej strony nie można zawinąć bez utraty treści.</string>
     <string name="librera_scroll_speed">Szybkość przewijania</string>
+    <string name="shizuku_disabled">Shizuku jest wyłączone we Fluffy</string>
 </resources>

@@ -778,6 +778,10 @@ class MainActivity : AppCompatActivity() {
                                                 lifecycleScope.launch {
                                                     val uri = item.uri
                                                     if (uri?.scheme == "shizuku") {
+                                                        if (!ShizukuAccess.isEnabled()) {
+                                                            snackbar.show(getString(R.string.shizuku_disabled))
+                                                            return@launch
+                                                        }
                                                         val ok = ShizukuAccess.ensurePermission()
                                                         if (!ok) return@launch
                                                     }
@@ -788,6 +792,10 @@ class MainActivity : AppCompatActivity() {
                                         onBookmarkClick = { bookmark ->
                                             lifecycleScope.launch {
                                                 if (bookmark.access == "shizuku") {
+                                                    if (!ShizukuAccess.isEnabled()) {
+                                                        snackbar.show(getString(R.string.shizuku_disabled))
+                                                        return@launch
+                                                    }
                                                     val ok = ShizukuAccess.ensurePermission()
                                                     if (!ok) return@launch
                                                 }
