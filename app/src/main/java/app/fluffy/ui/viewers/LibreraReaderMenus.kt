@@ -111,6 +111,8 @@ internal enum class LibreraMenu { BOOKMARKS,OUTLINE,SEARCH,OLED_SETTINGS,REFLOW 
     AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.librera_password))},text={OutlinedTextField(text,{text=it},singleLine=true,visualTransformation=PasswordVisualTransformation())},confirmButton={Button(onClick={onConfirm(text)}){Text(stringResource(R.string.ok))}},dismissButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.cancel))}})
 }
 internal data class LibreraBookmark(val page:Int,val hint:String)
+internal fun prependReadingBookmark(entries:List<LibreraBookmark>, bookmark:LibreraBookmark):List<LibreraBookmark> =
+    if (entries.any { it.page==bookmark.page }) entries else listOf(bookmark)+entries
 private class LibreraBookmarkStore(context:Context,id:String){
     private val prefs=context.getSharedPreferences("librera_reading_bookmarks",Context.MODE_PRIVATE)
     private val key=MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -124,24 +126,29 @@ private class LibreraBookmarkStore(context:Context,id:String){
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     val store=remember(documentId){LibreraBookmarkStore(context,documentId)}
     var entries by remember(store){mutableStateOf(store.list())}
-    val first=remember{FocusRequester()};var busy by remember{mutableStateOf(false)}
-    LaunchedEffect(Unit){runCatching{first.requestFocus()}}
+    val first=remember{FocusRequester()};val close=remember{FocusRequester()}
+    var busy by remember{mutableStateOf(false)}
+    val initiallyEmpty = remember(store) { entries.isEmpty() }
     AlertDialog(onDismissRequest=onDismiss,title={Text(stringResource(R.string.reader_bookmarks))},text={
+        LaunchedEffect(Unit) {
+            androidx.compose.runtime.withFrameNanos { }
+            runCatching { (if (initiallyEmpty) close else first).requestFocus() }
+        }
         Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-            OutlinedButton(modifier=Modifier.fillMaxWidth().focusRequester(first),enabled=!busy&&entries.none{it.page==page},onClick={
-                scope.launch{busy=true;try{val hint=runCatching{doc.bookmarkHint(page)}.getOrDefault("");entries=(entries+LibreraBookmark(page,hint)).sortedBy{it.page};store.save(entries)}finally{busy=false}}
+            OutlinedButton(modifier=Modifier.fillMaxWidth(),enabled=!busy&&entries.none{it.page==page},onClick={
+                scope.launch{busy=true;try{val hint=runCatching{doc.bookmarkHint(page)}.getOrDefault("");entries=prependReadingBookmark(entries,LibreraBookmark(page,hint));store.save(entries)}finally{busy=false}}
             }){Text(stringResource(R.string.reader_bookmark_add))}
             if(entries.isEmpty())LibreraInfoValue(stringResource(R.string.reader_bookmarks_empty))
             LazyColumn(Modifier.heightIn(max=280.dp)){items(entries,key={it.page}){entry->
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    LibreraInfoChoice(stringResource(R.string.reader_bookmark_page,entry.page+1),modifier=Modifier.weight(1f)){
+                    LibreraInfoChoice(stringResource(R.string.reader_bookmark_page,entry.page+1),modifier=Modifier.weight(1f).then(if(entry==entries.firstOrNull())Modifier.focusRequester(first) else Modifier)){
                         scope.launch{val p=doc.resolveBookmark(entry.page,entry.hint);onDismiss();onPage(p)}
                     }
                     IconButton(onClick={entries=entries.filterNot{it.page==entry.page};store.save(entries)}){Icon(Icons.Filled.Delete,stringResource(R.string.reader_bookmark_remove))}
                 }
             }}
         }
-    },confirmButton={TextButton(onClick=onDismiss){Text(stringResource(R.string.close))}})
+    },confirmButton={TextButton(onClick=onDismiss,modifier=Modifier.focusRequester(close)){Text(stringResource(R.string.close))}})
 }
 @Composable internal fun LibreraOutlineDialog(doc:LibreraDoc,onPage:(Int)->Unit,onDismiss:()->Unit){
     var rows by remember(doc){mutableStateOf<List<LibreraOutlineRow>?>(null)}

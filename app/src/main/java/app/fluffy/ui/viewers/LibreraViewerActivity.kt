@@ -75,6 +75,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -240,6 +241,8 @@ private fun FullscreenLibreraViewer(
 ) {
     val context = LocalContext.current
     val reflowPrefs=remember(context){LibreraReflowPreferences(context)}
+    val positionStore = remember(context, originalUri) { ReadingPositionStore(context, originalUri.toString()) }
+    var startupPage by remember(uri, originalUri) { mutableIntStateOf(0) }
     var scrollSpeedPercent by remember(context){mutableIntStateOf(reflowPrefs.loadScrollSpeed())}
     val currentScrollSpeed by rememberUpdatedState(scrollSpeedPercent)
     var startupPreference by remember(uri){mutableStateOf(reflowPrefs.load())}
@@ -255,11 +258,11 @@ private fun FullscreenLibreraViewer(
     var passwordAttempt by remember(uri) { mutableStateOf(0) }
     DisposableEffect(uri) { onDispose { LibreraConverters.cancel() } }
 
-    LaunchedEffect(uri,passwordAttempt) {
+    LaunchedEffect(uri,originalUri,passwordAttempt) {
         loading = true
         loadError = null
         passwordNeeded = false
-        startupMode=LibreraReflowMode.OFF;startupLayoutFailure=false
+        startupMode=LibreraReflowMode.OFF;startupLayoutFailure=false;startupPage=0
         startupPreference=reflowPrefs.load()
         val preferred=startupPreference
         var unowned:LibreraDoc?=null
@@ -277,6 +280,11 @@ private fun FullscreenLibreraViewer(
             }
             // Transfer ownership only after all asynchronous startup work; on Back/cancel
             // the unowned native session must be closed and temporary files removed.
+            startupPage = positionStore.load()?.let { saved ->
+                try { current.restoreReadingPosition(saved) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { saved.clamped(current.pageCount) }
+            } ?: 0
             doc=current
             unowned=null
         } catch (e: CancellationException) { throw e }
@@ -314,13 +322,30 @@ private fun FullscreenLibreraViewer(
 
     var pageCount by remember(doc) { mutableStateOf(doc!!.pageCount) }
     var layoutEpoch by remember(doc) { mutableStateOf(0) }
-    var layoutPage by remember(doc) { mutableStateOf(0) }
+    var layoutPage by remember(doc) { mutableStateOf(startupPage) }
     var reflowMode by remember(doc) { mutableStateOf(startupMode) }
     var textSize by remember(doc) { mutableStateOf(startupPreference.fontSize) }
     var textSizePreferred by remember(doc) { mutableStateOf(startupPreference.preferredSize) }
     var layoutBusy by remember(doc) { mutableStateOf(false) }
     var layoutFailure by remember(doc) { mutableStateOf(startupLayoutFailure) }
     val pagerState = key(layoutEpoch) { rememberPagerState(initialPage = layoutPage, pageCount = { pageCount }) }
+    LaunchedEffect(doc, pagerState, originalUri) {
+        val current = doc ?: return@LaunchedEffect
+        var last = layoutPage
+        snapshotFlow { pagerState.settledPage }.collectLatest { page ->
+            if (page == last || layoutBusy || page !in 0 until current.pageCount) return@collectLatest
+            last = page
+            val position = ReadingPosition(page, current.pageCount, current.readingLayoutKey())
+            positionStore.save(position)
+            if (current.isTextReflowable && !current.isPdfReflowCandidate) {
+                try {
+                    val hint = current.bookmarkHint(page)
+                    positionStore.addHint(position, hint)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { /* The numeric settled page is already saved. */ }
+            }
+        }
+    }
     // Per-source-page support may differ (e.g. a vector diagram); retain the selected
     // global mode but use the original viewer controls for that unsupported page.
     val pageWrap=remember(doc,layoutEpoch){LibreraPageWrapFeature.State()}

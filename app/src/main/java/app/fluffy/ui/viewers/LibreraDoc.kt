@@ -254,6 +254,20 @@ internal class LibreraDoc private constructor(
         }
         result
     }
+    fun readingLayoutKey(): String = if (reflowEnabled) "book:$reflowFont:$reflowWidth:$reflowHeight" else "original"
+
+    suspend fun restoreReadingPosition(position: ReadingPosition): Int = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            if (closed || pageCount <= 0) return@synchronized 0
+            if (position.layout == readingLayoutKey() && position.pageCount == pageCount) {
+                return@synchronized position.clamped(pageCount)
+            }
+            if (!isTextReflowable || isPdfReflowCandidate) return@synchronized position.clamped(pageCount)
+            val session = pdf ?: return@synchronized position.clamped(pageCount)
+            locate(session, position.page, position.pageCount, position.hint)
+        }
+    }
+
     suspend fun bookmarkHint(page:Int):String = withContext(Dispatchers.IO){synchronized(lock){pdf?.bookmarkText(page).orEmpty()}}
     suspend fun resolveBookmark(page:Int,hint:String):Int=withContext(Dispatchers.IO){synchronized(lock){
         if(hint.isBlank())page.coerceIn(0,pageCount-1) else runCatching{pdf?.findBookmarkPage(page,hint,hint,10)?:page}.getOrDefault(page).takeIf{it in 0 until pageCount}?:page.coerceIn(0,pageCount-1)
