@@ -104,6 +104,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
         const val EXTRA_INITIAL_INDEX = "initial"
         const val EXTRA_TITLE = "title"
         const val EXTRA_DIRECTORY_SNAPSHOT = "directory_snapshot"
+        const val EXTRA_LAST_VIEWED_URI = "last_viewed_uri"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -164,7 +165,12 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
                     FullscreenImageViewer(
                         images = images!!.map { it.toString() },
                         initialPage = startIndex,
-                        onClose = { finish() }
+                        onClose = { lastViewed ->
+                            if (directorySnapshot && lastViewed != null) {
+                                setResult(RESULT_OK, Intent().putExtra(EXTRA_LAST_VIEWED_URI, lastViewed))
+                            }
+                            finish()
+                        }
                     )
                 }
             }
@@ -235,7 +241,7 @@ class ImageViewerActivity : ComponentActivity(), KoinComponent {
 fun FullscreenImageViewer(
     images: List<String>,
     initialPage: Int,
-    onClose: () -> Unit
+    onClose: (String?) -> Unit
 ) {
     if (images.isEmpty()) return
 
@@ -243,7 +249,8 @@ fun FullscreenImageViewer(
     var pages by remember { mutableStateOf(images) }
     val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { pages.size })
 
-    BackHandler { onClose() }
+    fun closeViewer() = onClose(DirectoryImageSelection.currentUri(pages, pagerState.currentPage))
+    BackHandler { closeViewer() }
 
     val cfg = LocalConfiguration.current
     val density = LocalDensity.current
@@ -382,7 +389,7 @@ fun FullscreenImageViewer(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onClose) {
+                        IconButton(onClick = ::closeViewer) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                         }
                     },
@@ -401,7 +408,7 @@ fun FullscreenImageViewer(
                                 onDeleted = {
                                     val index = pagerState.currentPage
                                     pages = pages.filterIndexed { i, _ -> i != index }
-                                    if (pages.isEmpty()) onClose()
+                                    if (pages.isEmpty()) onClose(null)
                                 }
                             )
                         }

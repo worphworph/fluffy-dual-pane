@@ -148,7 +148,13 @@ private fun ContentResolver.clipForAll(label: String, uris: List<Uri>): ClipData
 
 fun Context.launchImageViewer(uris: List<Uri>, startIndex: Int = 0, title: String? = null, directorySnapshot: Boolean = false) {
     if (uris.isEmpty()) return
-    val intent = Intent(this, ImageViewerActivity::class.java).apply {
+    val intent = imageViewerIntent(uris, startIndex, title, directorySnapshot)
+    if (this !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    startActivity(intent)
+}
+
+fun Context.imageViewerIntent(uris: List<Uri>, startIndex: Int = 0, title: String? = null, directorySnapshot: Boolean = false): Intent {
+    return Intent(this, ImageViewerActivity::class.java).apply {
         putStringArrayListExtra(ImageViewerActivity.EXTRA_IMAGES, ArrayList(uris.map { it.toString() }))
         putExtra(ImageViewerActivity.EXTRA_INITIAL_INDEX, startIndex)
         if (directorySnapshot) putExtra(ImageViewerActivity.EXTRA_DIRECTORY_SNAPSHOT, true)
@@ -157,9 +163,7 @@ fun Context.launchImageViewer(uris: List<Uri>, startIndex: Int = 0, title: Strin
         // Both activities share the same package; an authorized directory snapshot
         // does not need duplicate ClipData or new grants for each existing URI.
         if (!directorySnapshot) contentResolver.clipForAll("images", uris)?.let { clipData = it }
-        if (this@launchImageViewer !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-    startActivity(intent)
 }
 
 // Need to copy root:// and shizuku:// to cache and wrap with FileProvider.

@@ -887,9 +887,7 @@ class MainActivity : AppCompatActivity() {
                                             }
                                         },
 
-                                        onOpenImageSet = if (s.preferBuiltInViewers) ({ uris, index, name ->
-                                            launchImageViewer(uris, startIndex = index, title = name, directorySnapshot = true)
-                                        }) else null,
+                                        openDirectoryImages = s.preferBuiltInViewers,
                                         onOpenContent = { uri, name ->
                                             lifecycleScope.launch {
                                                 val display = name.ifBlank { uri.lastPathSegment ?: "file" }

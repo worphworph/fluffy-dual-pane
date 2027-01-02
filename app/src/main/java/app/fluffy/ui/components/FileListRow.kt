@@ -510,7 +510,8 @@ fun FileGridItem(
     onOpenContent: (Uri, String) -> Unit,
     onOpenWith: (Uri, String) -> Unit,
     onClick: (() -> Unit)? = null,
-    onExtractHere: (() -> Unit)? = null
+    onExtractHere: (() -> Unit)? = null,
+    itemFocusRequester: FocusRequester? = null
 ) {
     val ctx = LocalContext.current
     val generation by DirectoryCounter.generation.collectAsState()
@@ -518,7 +519,8 @@ fun FileGridItem(
         value = if (showFileCount && model.isDir) DirectoryCounter.count(ctx, model.uri) else null
     }
 
-    val mainFR = remember { FocusRequester() }
+    val defaultFR = remember { FocusRequester() }
+    val mainFR = itemFocusRequester ?: defaultFR
     val cbFR = remember { FocusRequester() }
     val extractFR = remember { FocusRequester() }
 

@@ -13,6 +13,12 @@ import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.app.Activity
+import androidx.compose.ui.platform.LocalView
+import app.fluffy.helper.imageViewerIntent
+import app.fluffy.ui.viewers.ImageViewerActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -221,7 +227,7 @@ fun FileBrowserScreen(
     onOpenTasks: () -> Unit,
     onAddBookmark: (String) -> Unit = {},
     onOpenContent: (Uri, String) -> Unit = { _, _ -> },
-    onOpenImageSet: ((List<Uri>, Int, String) -> Unit)? = null,
+    openDirectoryImages: Boolean = false,
     onOpenWith: (Uri, String) -> Unit = { _, _ -> },
     onOpenArchive: (Uri) -> Unit,
     onOpenRecursiveSearch: (Uri) -> Unit = {},
@@ -423,6 +429,16 @@ fun FileBrowserScreen(
         is BrowseLocation.FileSystem -> "file:${loc.file.absolutePath}"
         is BrowseLocation.SAF -> "saf:${loc.uri}"
         else -> "qa"
+    }
+    // Each composed browser pane owns its own activity-result launcher and pending directory.
+    var imageViewerOriginDir by rememberSaveable { mutableStateOf<String?>(null) }
+    var imageReturnUri by rememberSaveable { mutableStateOf<String?>(null) }
+    val browserView = LocalView.current
+    val imageViewerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK && imageViewerOriginDir == currentDirKey) {
+            imageReturnUri = result.data?.getStringExtra(ImageViewerActivity.EXTRA_LAST_VIEWED_URI)
+        }
+        imageViewerOriginDir = null
     }
     val selectedFiles = remember(currentDirKey) { mutableStateListOf<File>() }
     LaunchedEffect(currentDirKey) {
@@ -1183,6 +1199,27 @@ fun FileBrowserScreen(
                 backFocusReady = false
             }
         }
+        var imageFocusReady by remember(currentDirKey) { mutableStateOf(false) }
+        LaunchedEffect(imageReturnUri, currentDirKey, isGrid, fileRows, shellRows, docRows, state.isLoading) {
+            val target = imageReturnUri ?: return@LaunchedEffect
+            val rows = when {
+                isFileSystemDir -> fileRows.map { Uri.fromFile(it).toString() }
+                isShellDir -> shellRows.map { it.uri.toString() }
+                else -> docRows.map { it.uri.toString() }
+            }
+            val index = DirectoryImageSelection.returnIndex(rows, target)
+            if (index >= 0) {
+                if (isGrid) {
+                    if (gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+                } else {
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+                }
+                imageFocusReady = true
+            } else if (!state.isLoading) {
+                imageReturnUri = null
+                imageFocusReady = false
+            }
+        }
         val createdKey = state.createdItemKey
         LaunchedEffect(createdKey, isFileSystemDir, isGrid, fileRows, shellRows, docRows) {
             if (createdKey == null) return@LaunchedEffect
@@ -1227,6 +1264,21 @@ fun FileBrowserScreen(
                     backFocusReady = false
                 }
             }
+            LaunchedEffect(imageFocusReady, imageReturnUri, model.uri) {
+                if (imageFocusReady && imageReturnUri == model.uri.toString()) {
+                    // Result may arrive before Android restores window focus to this activity.
+                    repeat(40) {
+                        if (browserView.hasWindowFocus() && runCatching { entryFocus.requestFocus() }.getOrDefault(false)) {
+                            imageReturnUri = null
+                            imageFocusReady = false
+                            return@LaunchedEffect
+                        }
+                        kotlinx.coroutines.delay(25)
+                    }
+                    imageReturnUri = null
+                    imageFocusReady = false
+                }
+            }
             if (isGrid) {
                 FileGridItem(
                     model = model,
@@ -1241,6 +1293,7 @@ fun FileBrowserScreen(
                     onOpenWith = onOpenWith,
                     onClick = onClick,
                     onExtractHere = onExtractHere,
+                    itemFocusRequester = entryFocus,
                 )
             } else {
                 FileListRow(
@@ -1439,8 +1492,7 @@ fun FileBrowserScreen(
                             },
                             onOpenArchive = { onOpenArchive(model.uri) },
                             onOpenContent = { _, _ ->
-                                val openImageSet = onOpenImageSet
-                                if (openImageSet != null && model.isImage && !model.isDir &&
+                                if (openDirectoryImages && model.isImage && !model.isDir &&
                                     model.uri.scheme in setOf("file", "content") && !isShellDir) {
                                     // Existing filtered, sorted rows from this pane; no second directory scan.
                                     val selected = model.uri.toString()
@@ -1458,7 +1510,9 @@ fun FileBrowserScreen(
                                             }
                                             DirectoryImageSelection.fromVisible(entries, selected)
                                         }
-                                        openImageSet(selection.uris.map(Uri::parse), selection.selectedIndex, model.name)
+                                        imageViewerOriginDir = currentDirKey
+                                        imageReturnUri = null
+                                        imageViewerLauncher.launch(context.imageViewerIntent(selection.uris.map(Uri::parse), selection.selectedIndex, model.name, directorySnapshot = true))
                                     }
                                 } else onOpenContent(model.uri, model.name)
                             },

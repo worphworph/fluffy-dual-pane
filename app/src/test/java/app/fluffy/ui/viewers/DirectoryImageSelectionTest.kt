@@ -40,4 +40,15 @@ class DirectoryImageSelectionTest {
         assertEquals(1,DirectoryImageSelection.adjacent(2,5,-1))
         assertEquals(3,DirectoryImageSelection.adjacent(2,5,1))
     }
+    @Test fun returnsLastViewedUriRegardlessOfSortOrOffset() {
+        val opened = listOf("c", "b", "a")
+        assertEquals("b", DirectoryImageSelection.currentUri(opened, 1))
+        assertEquals(2, DirectoryImageSelection.returnIndex(listOf("folder", "a", "b", "c"), "b"))
+        assertEquals(1, DirectoryImageSelection.returnIndex(listOf("c", "b", "a"), "b"))
+        assertEquals(-1, DirectoryImageSelection.returnIndex(listOf("a", "c"), "b"))
+    }
+    @Test fun deletedLastImageIsNotReturned() {
+        assertEquals(null, DirectoryImageSelection.currentUri(emptyList(), 0))
+        assertEquals("b", DirectoryImageSelection.currentUri(listOf("a", "b"), 2))
+    }
 }
